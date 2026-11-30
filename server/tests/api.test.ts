@@ -200,6 +200,25 @@ test('sections over HTTP: managers assign sections, staff see theirs, forward mo
   assert.equal((await t.call('uma', 'POST', `/v1/support/requests/${id}/forward`, { topic: 'nowhere' })).status, 400);
 });
 
+test('section updates over HTTP: section staff post and edit only their own section', async () => {
+  const t = await setup();
+  assert.equal((await t.call('sofia', 'POST', '/v1/updates', { title: 'Nope' })).status, 403, 'no section yet: no Updates access');
+  await t.call('max', 'PATCH', `/v1/admin/accounts/${t.ids.sofia}`, { sections: ['sports'] });
+  const mine = await t.call('sofia', 'POST', '/v1/updates', { title: 'Tryouts', section: 'sports', status: 'published' });
+  assert.equal(mine.status, 200, JSON.stringify(mine.body));
+  assert.equal(mine.body.update.section, 'sports');
+  assert.equal((await t.call('sofia', 'POST', '/v1/updates', { title: 'Everyone', section: null })).status, 403);
+  assert.equal((await t.call('sofia', 'POST', '/v1/updates', { title: 'Clubs', section: 'clubs_events' })).status, 403);
+  const other = (await t.call('uma', 'POST', '/v1/updates', { title: 'Club fair', section: 'clubs_events', status: 'published' })).body.update.id as string;
+  const edit = await t.call('sofia', 'PATCH', `/v1/updates/${other}`, { title: 'Mine now' });
+  assert.equal(edit.status, 403);
+  assert.match(edit.body.error, /your own section/);
+  assert.equal((await t.call('sofia', 'DELETE', `/v1/updates/${other}`)).status, 403);
+  assert.equal((await t.call('sofia', 'PATCH', `/v1/updates/${mine.body.update.id}`, { title: 'Tryouts moved' })).status, 200);
+  const feed = (await t.call(null, 'GET', '/v1/updates')).body.updates as { title: string; section: string | null }[];
+  assert.deepEqual(feed.map((u) => [u.title, u.section]).sort(), [['Club fair', 'clubs_events'], ['Tryouts moved', 'sports']]);
+});
+
 test('support flow over HTTP: submit → assign → chat → decline → reassign → done → follow-up → resolve', async () => {
   const t = await setup();
   const asked = await t.call('sam', 'POST', '/v1/support/requests', { topic: 'navigation', question: 'Where is the library?' });

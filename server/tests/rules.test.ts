@@ -331,6 +331,37 @@ test('sections: only that section’s staff see and act on a conversation; gener
   await t.fails('sam', 'select * from forward_request($1, $2)', [general.id, 'other'], /Not your request/);
 });
 
+test('updates by section: section staff write only their section, Updates staff everything, students read all published', async () => {
+  const t = await setup();
+  await t.rows('max', `select set_staff_sections($1, '{sports}')`, [t.ids.sofia]);
+  const insert = (who: Who, title: string, section: string | null, status = 'draft') =>
+    t.rows<{ id: string }>(who, 'insert into updates (title, section, status) values ($1, $2, $3) returning id', [title, section, status]);
+
+  // Sofia (Sports) posts Sports updates only: not school-wide, not another section.
+  const [mine] = await insert('sofia', 'Soccer tryouts', 'sports');
+  await t.fails('sofia', 'insert into updates (title, section) values ($1, $2)', ['School-wide', null], /row-level security/);
+  await t.fails('sofia', 'insert into updates (title, section) values ($1, $2)', ['Club fair', 'clubs_events'], /row-level security/);
+  // Uma (Updates permission) posts anything.
+  const [clubs] = await insert('uma', 'Club fair', 'clubs_events', 'published');
+  const [schoolDraft] = await insert('uma', 'Picture day', null);
+  // Drafts: only editors of that section see them.
+  const titles = async (who: Who | null) => (await t.rows<{ title: string }>(who, 'select title from updates order by title', [])).map((r) => r.title);
+  assert.deepEqual(await titles('sofia'), ['Club fair', 'Soccer tryouts'], 'own drafts and everything published');
+  assert.deepEqual(await titles('uma'), ['Club fair', 'Picture day', 'Soccer tryouts']);
+  assert.deepEqual(await titles('sam'), ['Club fair']);
+  assert.deepEqual(await titles(null), ['Club fair']);
+
+  // No editing or deleting another section's update, and no moving yours out of your section.
+  assert.equal((await t.rows('sofia', `update updates set title = 'x' where id = $1 returning id`, [clubs!.id])).length, 0);
+  assert.equal((await t.rows('sofia', `delete from updates where id = $1 returning id`, [clubs!.id])).length, 0);
+  assert.equal((await t.rows('sofia', `update updates set title = 'x' where id = $1 returning id`, [schoolDraft!.id])).length, 0);
+  await t.fails('sofia', `update updates set section = 'clubs_events' where id = $1`, [mine!.id], /row-level security/);
+  assert.equal((await t.rows('sofia', `update updates set status = 'published' where id = $1 returning id`, [mine!.id])).length, 1);
+  assert.equal((await t.rows('sofia', `delete from updates where id = $1 returning id`, [mine!.id])).length, 1);
+  // Staff with no section and no Updates permission post nothing.
+  await t.fails('max', 'insert into updates (title, section) values ($1, $2)', ['x', 'sports'], /row-level security/);
+});
+
 test('sensitive requests stay with staff: no guide ever sees them', async () => {
   const t = await setup();
   const r = await t.ask('sam', 'Something private');

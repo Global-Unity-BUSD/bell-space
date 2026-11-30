@@ -5,8 +5,8 @@ import { join } from 'node:path';
 
 import type { FastifyInstance } from 'fastify';
 
-import { cleanTranslations, type Update, type UpdateTranslations } from '../../../shared/api.ts';
-import { needPermission } from '../auth.ts';
+import { cleanTranslations, SECTION_TOPICS, type Me, type Update, type UpdateTranslations } from '../../../shared/api.ts';
+import { need } from '../auth.ts';
 import type { Config } from '../config.ts';
 import type { Db, Tx } from '../db.ts';
 import { HttpError } from '../errors.ts';
@@ -26,7 +26,17 @@ function sniffImage(b: Buffer): keyof typeof MIME | null {
   return null;
 }
 
-const FIELDS = ['title', 'starts_at', 'location', 'body', 'photo_path', 'status', 'translations'] as const;
+const FIELDS = ['title', 'starts_at', 'location', 'body', 'photo_path', 'status', 'translations', 'section'] as const;
+
+/**
+ * Staff who may post updates: the Updates permission (every update), or a chat
+ * section (that section's updates only; the database checks which, migration 008).
+ */
+function needEditor(req: Parameters<typeof need>[0]): Me {
+  const me = need(req);
+  if (!me.permissions.includes('updates') && !me.sections?.length) throw new HttpError(403, 'Your account does not have access to this.');
+  return me;
+}
 // The same limits as the English parts (and the check in migration 003).
 const PART_LIMIT = { title: 120, location: 120, body: 600 } as const;
 const LANG_CODES = new Set(['es', 'hy', 'ru']);
@@ -55,6 +65,8 @@ const updateBody = {
     photo_path: { type: ['string', 'null'], pattern: PHOTO_NAME.source },
     status: { enum: ['draft', 'published'] },
     translations: { type: 'object' },
+    // A chat section, or null for school-wide (staff with the Updates permission only).
+    section: { enum: [...SECTION_TOPICS, null] },
   },
 };
 
@@ -82,13 +94,13 @@ export function registerUpdates(app: FastifyInstance, db: Db, config: Config) {
   // Published updates for everyone; editors also get drafts.
   app.get('/v1/updates', async (req) => {
     const list = await db.as(req.me?.id ?? null, (tx) => tx.query<Omit<Update, 'photo_url'>>(
-      `select id, title, starts_at, location, body, photo_path, sample, status, published_at, updated_at, translations
+      `select id, title, starts_at, location, body, photo_path, sample, status, published_at, updated_at, translations, section
        from updates order by status = 'published', published_at desc nulls first, updated_at desc limit 100`));
     return { updates: list.map(withUrl) };
   });
 
   app.post('/v1/updates', { schema: { body: { ...updateBody, required: ['title'] } } }, async (req) => {
-    const me = needPermission(req, 'updates');
+    const me = needEditor(req);
     const body = req.body as Record<string, unknown>;
     const keys = FIELDS.filter((k) => k in body);
     const row = await db.as(me.id, async (tx) => (await tx.query<Omit<Update, 'photo_url'>>(
@@ -100,7 +112,7 @@ export function registerUpdates(app: FastifyInstance, db: Db, config: Config) {
   app.patch('/v1/updates/:id', {
     schema: { params: { type: 'object', properties: { id: { type: 'string', format: 'uuid' } } }, body: updateBody },
   }, async (req) => {
-    const me = needPermission(req, 'updates');
+    const me = needEditor(req);
     const { id } = req.params as { id: string };
     const body = req.body as Record<string, unknown>;
     const keys = FIELDS.filter((k) => k in body);
@@ -111,8 +123,10 @@ export function registerUpdates(app: FastifyInstance, db: Db, config: Config) {
       const [next] = await tx.query<Omit<Update, 'photo_url'>>(
         `update updates set ${keys.map((k, i) => `${k} = ${placeholder(k, i + 2)}`).join(', ')} where id = $1 returning *`,
         [id, ...values(keys, body)]);
-      if (old.photo_path !== next!.photo_path) await dropIfUnused(tx, old.photo_path);
-      return next!;
+      // Visible but not editable (another section's published update), or moved into a section that isn't yours.
+      if (!next) throw new HttpError(403, 'You can only edit updates for your own section.');
+      if (old.photo_path !== next.photo_path) await dropIfUnused(tx, old.photo_path);
+      return next;
     });
     return { update: withUrl(row) };
   });
@@ -120,11 +134,14 @@ export function registerUpdates(app: FastifyInstance, db: Db, config: Config) {
   app.delete('/v1/updates/:id', {
     schema: { params: { type: 'object', properties: { id: { type: 'string', format: 'uuid' } } } },
   }, async (req) => {
-    const me = needPermission(req, 'updates');
+    const me = needEditor(req);
     const { id } = req.params as { id: string };
     await db.as(me.id, async (tx) => {
       const [gone] = await tx.query<{ photo_path: string | null }>('delete from updates where id = $1 returning photo_path', [id]);
-      if (!gone) throw new HttpError(404, 'That update does not exist.');
+      if (!gone) {
+        const [visible] = await tx.query('select 1 from updates where id = $1', [id]);
+        throw visible ? new HttpError(403, 'You can only delete updates for your own section.') : new HttpError(404, 'That update does not exist.');
+      }
       await dropIfUnused(tx, gone.photo_path);
     });
     return { ok: true };
@@ -132,7 +149,7 @@ export function registerUpdates(app: FastifyInstance, db: Db, config: Config) {
 
   // Upload a photo for an update (multipart field "photo"). Returns its name for photo_path.
   app.post('/v1/updates/photos', async (req) => {
-    needPermission(req, 'updates');
+    needEditor(req);
     const file = await req.file({ limits: { fileSize: MAX_PHOTO_BYTES, files: 1 } });
     if (!file) throw new HttpError(400, 'Choose a photo first.');
     const bytes = await file.toBuffer();
@@ -150,7 +167,7 @@ export function registerUpdates(app: FastifyInstance, db: Db, config: Config) {
     if (!PHOTO_NAME.test(name)) throw new HttpError(404, 'Not found.');
     const [{ ok, published } = { ok: false, published: false }] = await db.as(req.me?.id ?? null, (tx) =>
       tx.query<{ ok: boolean; published: boolean }>(
-        `select exists (select 1 from updates where photo_path = $1) or has_permission('updates') as ok,
+        `select exists (select 1 from updates where photo_path = $1) or can_post_updates() as ok,
                 exists (select 1 from updates where photo_path = $1 and status = 'published') as published`, [name]));
     if (!ok) throw new HttpError(404, 'Not found.');
     const path = join(photoDir, name);

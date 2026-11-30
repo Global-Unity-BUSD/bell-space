@@ -67,6 +67,10 @@ submitted ──(staff assigns)──→ with_guide ──(guide marks done)─�
   staff with no section get only the general topics. This is enforced in the
   database rules (`staff_covers`), not only in the website. Staff can forward a
   request still in To review to another section; they then lose access to it.
+* **Updates by section** (migration 008): an update belongs to a section or is
+  school-wide. Section staff post, edit and delete only their sections' updates
+  (the Updates page appears for them); staff with the Updates permission manage
+  all of them, including school-wide. Students see every published update.
 * A student submits a question (topic, optional language). At most 2 open requests.
   A student may withdraw a request while it is still `submitted`.
 * Support staff review it and either assign a guide (no automatic matching) or

@@ -76,6 +76,7 @@ Environment: `BELL_ENV`, `DATABASE_URL`, `HOST`, `PORT`, `DATA_DIR`, `WEB_DIR`,
 | | |
 | --- | --- |
 | Sign-in | `POST /v1/auth/sign-in` (`client: app` → token; `web` → httpOnly cookie), `POST /v1/auth/sign-out`, `GET /v1/me` |
+| Updates by section | `section` on updates (null = school-wide); section staff write only their sections' updates, Updates staff all of them |
 | Sections | Staff `sections` on `/v1/me` and in `/v1/admin/accounts` (set with `PATCH /v1/admin/accounts/:id` `{ sections }`); `POST /v1/support/requests/:id/forward` `{ topic }` while in To review |
 | Delete test request | `DELETE /v1/support/requests/:id` (manage accounts; test accounts' requests only; logged in the audit log). The detail includes `can_delete` |
 | Unread (staff) | `GET /v1/support` includes `unread` (request ids with something new for you); opening `GET /v1/support/requests/:id` marks it read |

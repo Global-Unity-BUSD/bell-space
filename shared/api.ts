@@ -86,6 +86,8 @@ export type Update = {
   updated_at: string;
   /** Versions staff wrote in other languages; any missing part shows the English. */
   translations: UpdateTranslations;
+  /** The chat section it comes from (its staff edit it), or null for school-wide. */
+  section?: Topic | null;
 };
 
 /** Languages staff can write an update in, besides English (the app's languages). */

@@ -107,7 +107,8 @@ function Shell({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
     window.addEventListener('hashchange', hash);
     return () => window.removeEventListener('hashchange', hash);
   }, []);
-  const allowed = PAGES.filter((p) => me.permissions.includes(p.permission));
+  // Section staff also post updates for their sections (server: migration 008).
+  const allowed = PAGES.filter((p) => me.permissions.includes(p.permission) || (p.id === 'updates' && Boolean(me.sections?.length)));
   const current = allowed.find((p) => p.id === page) ?? allowed[0];
   const unreadCount = useUnreadCount(me.permissions.includes('support'));
 
@@ -141,7 +142,7 @@ function Shell({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             <h1>No staff access</h1>
             <p className="muted">This portal is for Bell Space staff. Ask the staff member who manages accounts to give your account access.</p>
           </section>
-        ) : current.id === 'updates' ? <UpdatesPage />
+        ) : current.id === 'updates' ? <UpdatesPage me={me} />
           : current.id === 'chats' ? <SupportPage me={me} />
             : <AccountsPage me={me} />}
       </main>

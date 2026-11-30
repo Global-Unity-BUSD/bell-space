@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ChangeEvent } from 'react';
 
-import { cleanTranslations, LIMITS, UPDATE_LANGUAGES, type Update, type UpdateLang } from '../../shared/api.ts';
+import {
+  cleanTranslations, LIMITS, SECTION_TOPICS, topicLabel, UPDATE_LANGUAGES, type Me, type Topic, type Update, type UpdateLang,
+} from '../../shared/api.ts';
 import { api, errorText, formatDateTime, joinDateTime, splitDateTime, timeAgo, useLive } from './api.ts';
 
 type Text = { title: string; location: string; body: string };
@@ -20,11 +22,18 @@ const toDraft = (u: Update): Draft => {
   };
 };
 const hasText = (t: Text) => Boolean(t.title.trim() || t.location.trim() || t.body.trim());
+/** Staff with the Updates permission manage every update; section staff only their sections' (the server checks too). */
+const managesAll = (me: Me) => me.permissions.includes('updates');
+const canEdit = (me: Me, u: Update) => managesAll(me) || Boolean(u.section && me.sections?.includes(u.section));
+const sectionName = (s: Topic | null | undefined) => (s ? topicLabel(s) : 'School-wide');
 /** "Español, Русский": the languages an update is also written in. */
 const alsoIn = (u: Update) => UPDATE_LANGUAGES.filter((l) => u.translations?.[l.id]).map((l) => l.name).join(', ');
 
-function Editor({ update, onDone }: { update: Update | null; onDone: () => void }) {
+function Editor({ me, update, onDone }: { me: Me; update: Update | null; onDone: () => void }) {
   const [d, setD] = useState<Draft>(update ? toDraft(update) : blank);
+  // School-wide (null) only for staff who manage every update; section staff pick one of their sections.
+  const sectionChoices: (Topic | null)[] = managesAll(me) ? [null, ...SECTION_TOPICS] : (me.sections ?? []);
+  const [section, setSection] = useState<Topic | null>(update ? update.section ?? null : sectionChoices[0] ?? null);
   const [tab, setTab] = useState<Tab>('en');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +70,7 @@ function Editor({ update, onDone }: { update: Update | null; onDone: () => void 
     if (d.time && !d.date) throw new Error('Add a date for the time.');
     const fields = {
       title: d.title.trim(), starts_at: joinDateTime(d.date, d.time), location: d.location.trim() || null,
-      body: d.body.trim(), photo_path: d.photo_path, status, translations: cleanTranslations(d.tr),
+      body: d.body.trim(), photo_path: d.photo_path, status, translations: cleanTranslations(d.tr), section,
     };
     if (update) await api('PATCH', `/v1/updates/${update.id}`, fields);
     else await api('POST', '/v1/updates', fields);
@@ -95,6 +104,11 @@ function Editor({ update, onDone }: { update: Update | null; onDone: () => void 
             Use the place names the app shows in this language (for example Biblioteca for Library); keep people’s names as they are.
           </p>
         )}
+        <label className="field">Section <span className="hint">Who it comes from. {managesAll(me) ? 'Its section staff can edit it too.' : 'You can post for your own sections.'}</span>
+          <select value={section ?? ''} onChange={(e) => setSection((e.target.value || null) as Topic | null)}>
+            {sectionChoices.map((s) => <option key={s ?? 'all'} value={s ?? ''}>{sectionName(s)}</option>)}
+          </select>
+        </label>
         <label className="field">Title{lang && <span className="hint">Optional</span>}
           <input value={text.title} maxLength={LIMITS.title} onChange={setText('title')} lang={tab}
             placeholder={lang ? d.title || 'English title' : 'Home football game'} />
@@ -135,7 +149,7 @@ function Editor({ update, onDone }: { update: Update | null; onDone: () => void 
   );
 }
 
-export function UpdatesPage() {
+export function UpdatesPage({ me }: { me: Me }) {
   const [list, setList] = useState<Update[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Update | 'new' | null>(null);
@@ -152,7 +166,8 @@ export function UpdatesPage() {
         <div>
           <h1>Updates</h1>
           <p>Published updates appear in the Updates tab of the app right away. Drafts are visible only here.
-            You can also write each update in Español, Հայերեն and Русский for students who use the app in those languages.</p>
+            You can also write each update in Español, Հայերեն and Русский for students who use the app in those languages.
+            {!managesAll(me) && ` You post and edit updates for ${(me.sections ?? []).map(topicLabel).join(', ')}; others are view only.`}</p>
         </div>
         <button className="btn primary" onClick={() => setEditing('new')}>New update</button>
       </div>
@@ -162,25 +177,31 @@ export function UpdatesPage() {
           {!list ? <p className="muted" style={{ padding: 14 }}>Loading…</p> : !list.length ? <p className="muted" style={{ padding: 14 }}>No updates yet.</p> : (
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Title</th><th>Event date</th><th>Status</th><th>Changed</th></tr></thead>
+                <thead><tr><th>Title</th><th>Section</th><th>Event date</th><th>Status</th><th>Changed</th></tr></thead>
                 <tbody>
-                  {list.map((u) => (
-                    <tr key={u.id} className={`clickable ${editing !== 'new' && editing?.id === u.id ? 'selected' : ''}`}
-                      onClick={() => setEditing(u)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setEditing(u); }}>
+                  {list.map((u) => {
+                    const editable = canEdit(me, u);
+                    return (
+                    <tr key={u.id} className={`${editable ? 'clickable' : 'dim'} ${editing !== 'new' && editing?.id === u.id ? 'selected' : ''}`}
+                      onClick={() => { if (editable) setEditing(u); }} tabIndex={editable ? 0 : -1}
+                      onKeyDown={(e) => { if (editable && e.key === 'Enter') setEditing(u); }}
+                      title={editable ? undefined : 'Another section’s update: view only'}>
                       <td><strong>{u.title}</strong>{u.location && <div className="small muted">{u.location}</div>}
                         {alsoIn(u) && <div className="small muted">Also in {alsoIn(u)}</div>}</td>
+                      <td className="small">{sectionName(u.section)}{!editable && <div className="muted">View only</div>}</td>
                       <td className="small">{u.starts_at ? formatDateTime(u.starts_at) : <span className="muted">None</span>}</td>
                       <td><span className={`tag ${u.status === 'published' ? 'ok' : 'warn'}`}>{u.status === 'published' ? 'Published' : 'Draft'}</span></td>
                       <td className="small muted" style={{ whiteSpace: 'nowrap' }}>{timeAgo(u.updated_at)}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </section>
         {editing
-          ? <Editor key={editing === 'new' ? 'new' : `${editing.id}-${editing.updated_at}`} update={editing === 'new' ? null : editing}
+          ? <Editor key={editing === 'new' ? 'new' : `${editing.id}-${editing.updated_at}`} me={me} update={editing === 'new' ? null : editing}
             onDone={() => { setEditing(null); load(); }} />
           : <section className="panel empty-state"><p className="muted">Select an update to edit it, or create a new one.</p></section>}
       </div>

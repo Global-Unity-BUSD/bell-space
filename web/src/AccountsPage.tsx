@@ -45,7 +45,7 @@ function SectionChoice({ value, onChange }: { value: Topic[]; onChange: (s: Topi
       ))}
       <p className="hint">
         Staff see and answer only the conversations in their sections. With no section, they get the general questions
-        (Navigation, New student help, Other) and none of the sections.
+        (Navigation, New student help, Other) and none of the sections. Section staff can also post Updates for their sections.
       </p>
     </fieldset>
   );
