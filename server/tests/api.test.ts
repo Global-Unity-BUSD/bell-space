@@ -165,6 +165,20 @@ test('unread over HTTP: the staff list says what is new, opening a request clear
   assert.equal((await t.call('sam', 'GET', '/v1/support')).body.unread, undefined);
 });
 
+test('delete over HTTP: account managers delete test requests; the detail says whether you may', async () => {
+  const t = await setup();
+  await t.db.owner((tx) => tx.query(`update accounts set test_account = true where email = 'student2@bellspace.test'`));
+  const id = (await t.call('riley', 'POST', '/v1/support/requests', { topic: 'other', question: 'Test' })).body.request.id as string;
+  assert.equal((await t.call('sofia', 'GET', `/v1/support/requests/${id}`)).body.can_delete, false);
+  assert.equal((await t.call('sofia', 'DELETE', `/v1/support/requests/${id}`)).status, 403);
+  assert.equal((await t.call('max', 'DELETE', `/v1/support/requests/${id}`)).status, 200);
+  assert.equal((await t.call('sofia', 'GET', `/v1/support/requests/${id}`)).status, 404);
+  const sam = (await t.call('sam', 'POST', '/v1/support/requests', { topic: 'other', question: 'Real' })).body.request.id as string;
+  const refused = await t.call('max', 'DELETE', `/v1/support/requests/${sam}`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /test accounts/);
+});
+
 test('support flow over HTTP: submit → assign → chat → decline → reassign → done → follow-up → resolve', async () => {
   const t = await setup();
   const asked = await t.call('sam', 'POST', '/v1/support/requests', { topic: 'navigation', question: 'Where is the library?' });

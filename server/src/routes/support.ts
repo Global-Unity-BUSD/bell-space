@@ -79,8 +79,17 @@ export function registerSupport(app: FastifyInstance, db: Db) {
         'select id, kind, actor_name, detail, created_at from request_events where request_id = $1 order by id', [id]);
       const reports = await tx.query<Report>(
         'select id, request_id, reporter_name, reason, created_at, resolved_at from reports where request_id = $1 order by created_at', [id]);
-      return { request, messages, thread_hidden: !readable, events, reports };
+      const [{ can_delete } = { can_delete: false }] = await tx.query<{ can_delete: boolean }>('select can_delete_request($1) as can_delete', [id]);
+      return { request, messages, thread_hidden: !readable, events, reports, can_delete };
     });
+  });
+
+  // Delete a test account's request (staff who manage accounts). Real students' requests cannot be deleted.
+  app.delete('/v1/support/requests/:id', { schema: { params: idParam } }, async (req) => {
+    const me = needPermission(req, 'manage_accounts');
+    const { id } = req.params as { id: string };
+    await db.as(me.id, (tx) => tx.query('select delete_test_request($1)', [id]));
+    return { ok: true };
   });
 
   app.post('/v1/support/requests/:id/messages', {

@@ -11,6 +11,8 @@ type Overview = { requests: SupportRequest[]; reports: Report[]; guides: Guide[]
 type Detail = {
   request: SupportRequest; messages: RequestMessage[]; thread_hidden: boolean;
   events: RequestEvent[]; reports: Report[];
+  /** Staff who manage accounts may delete requests asked by test accounts. */
+  can_delete?: boolean;
 };
 
 const FILTERS: { id: string; label: string; match: (r: SupportRequest, reported: Set<string>) => boolean }[] = [
@@ -164,8 +166,8 @@ function Actions({ detail, guides, onChanged }: { detail: Detail; guides: Guide[
   );
 }
 
-function RequestDetail({ id, me, overview, hint, onChanged, onRead }: {
-  id: string; me: Me; overview: Overview; hint: number; onChanged: () => void; onRead: () => void;
+function RequestDetail({ id, me, overview, hint, onChanged, onRead, onDeleted }: {
+  id: string; me: Me; overview: Overview; hint: number; onChanged: () => void; onRead: () => void; onDeleted: () => void;
 }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -185,6 +187,11 @@ function RequestDetail({ id, me, overview, hint, onChanged, onRead }: {
   const openReports = detail.reports.filter((x) => !x.resolved_at);
   const resolveReport = async (reportId: string) => {
     try { await api('POST', `/v1/support/reports/${reportId}/resolve`); load(); onChanged(); } catch (e) { setError(errorText(e)); }
+  };
+  const remove = async () => {
+    const n = detail.messages.length;
+    if (!confirm(`Delete this test request from ${r.student_name}? Its ${n} message${n === 1 ? '' : 's'}, history and reports are deleted too. This cannot be undone.`)) return;
+    try { await api('DELETE', `/v1/support/requests/${r.id}`); onDeleted(); } catch (e) { setError(errorText(e)); }
   };
   return (
     <section className="panel">
@@ -229,6 +236,13 @@ function RequestDetail({ id, me, overview, hint, onChanged, onRead }: {
             </tbody>
           </table>
         </details>
+        {detail.can_delete && (
+          <div className="actions">
+            <span className="hint">Test account: this request can be deleted. The deletion is recorded under Accounts → Recent changes.</span>
+            <span className="spacer" />
+            <button className="btn danger" onClick={remove}>Delete test request</button>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -243,7 +257,10 @@ export function SupportPage({ me }: { me: Me }) {
   const [hint, setHint] = useState(0);
 
   const load = useCallback(() => {
-    api<Overview>('GET', '/v1/support').then((o) => { setOverview(o); setError(null); }, (e) => setError(errorText(e)));
+    api<Overview>('GET', '/v1/support').then((o) => {
+      setOverview(o); setError(null);
+      setSelected((id) => (id && o.requests.some((r) => r.id === id) ? id : null));
+    }, (e) => setError(errorText(e)));
   }, []);
   useEffect(load, [load]);
   useLive((h) => {
@@ -319,7 +336,8 @@ export function SupportPage({ me }: { me: Me }) {
           )}
         </section>
         {selected
-          ? <RequestDetail id={selected} me={me} overview={overview} hint={hint} onChanged={load} onRead={() => { load(); announceRead(); }} />
+          ? <RequestDetail id={selected} me={me} overview={overview} hint={hint} onChanged={load} onRead={() => { load(); announceRead(); }}
+            onDeleted={() => { setSelected(null); load(); announceRead(); }} />
           : <section className="panel empty-state"><p className="muted">Select a request to see its details.</p></section>}
       </div>
     </>

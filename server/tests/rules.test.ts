@@ -243,6 +243,41 @@ test('unread indicators: per staff member, from student and guide activity only,
   assert.deepEqual(await unread('sofia'), [r2.id], 'follow-up is staff work, so it shows');
 });
 
+test('deleting requests: account managers only, test accounts only, everything attached goes, and it is logged', async () => {
+  const t = await setup();
+  // Sam is a real student here; Riley is a test account.
+  await t.db.owner((tx) => tx.query('update accounts set test_account = true where id = $1', [t.ids.riley]));
+  const real = await t.ask('sam', 'A real question');
+  const test = await t.ask('riley', 'Testing the flow');
+  await t.rows('sofia', 'select * from assign_guide($1, $2)', [test.id, t.ids.gina]);
+  await t.send('riley', test.id, 'Hi');
+  await t.rows('riley', 'select * from report_request($1, $2)', [test.id, 'Just testing']);
+
+  const canDelete = async (who: Who, id: string) => (await t.one<{ ok: boolean }>(who, 'select can_delete_request($1) as ok', [id])).ok;
+  assert.equal(await canDelete('max', test.id), true);
+  assert.equal(await canDelete('max', real.id), false, 'real students cannot be deleted');
+  assert.equal(await canDelete('sofia', test.id), false, 'support staff cannot delete');
+
+  for (const who of ['sofia', 'uma', 'riley', 'gina'] as Who[]) {
+    await t.fails(who, 'select delete_test_request($1)', [test.id], /manage accounts/);
+  }
+  await t.fails('max', 'select delete_test_request($1)', [real.id], /Only requests from test accounts/);
+  // No direct deletes either.
+  await t.fails('sofia', 'delete from support_requests where id = $1', [test.id], /permission denied/);
+
+  await t.rows('max', 'select delete_test_request($1)', [test.id]);
+  const left = await t.db.owner((tx) => tx.query<{ n: number }>(
+    `select (select count(*) from support_requests where id = $1) + (select count(*) from request_messages where request_id = $1)
+      + (select count(*) from request_events where request_id = $1) + (select count(*) from reports where request_id = $1) as n`, [test.id]));
+  assert.equal(Number(left[0]!.n), 0, 'messages, history and reports go with it');
+  assert.equal(await t.visible('sam', real.id), true, 'other requests stay');
+  const [entry] = await t.rows<{ action: string; detail: { question: string; messages: number } }>('max',
+    `select action, detail from audit_log where action = 'delete_test_request'`);
+  assert.equal(entry!.detail.question, 'Testing the flow');
+  assert.equal(entry!.detail.messages, 1);
+  await t.fails('max', 'select delete_test_request($1)', [test.id], /does not exist/);
+});
+
 test('sensitive requests stay with staff: no guide ever sees them', async () => {
   const t = await setup();
   const r = await t.ask('sam', 'Something private');

@@ -41,6 +41,8 @@ export function registerLive(app: FastifyInstance, db: Db) {
       if (hint.t === 'updates') for (const c of clients) send(c, hint);
       else if (hint.t === 'request') await sendIfAllowed(hint, 'can_see_request', hint.id);
       else if (hint.t === 'message') await sendIfAllowed(hint, 'can_read_thread', hint.request);
+      // Something was deleted (no row left to check): signed-in screens refetch with their own permissions.
+      else if (hint.t === 'resync') for (const c of clients) if (c.account) send(c, hint);
     }).catch((error) => app.log.error(error, 'live hint failed'));
   };
 

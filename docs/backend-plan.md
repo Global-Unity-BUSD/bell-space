@@ -80,6 +80,10 @@ submitted ──(staff assigns)──→ with_guide ──(guide marks done)─�
   something new (question, message, decline, done, report) since that staff
   member last opened it. Saved per account; staff actions never count; resolved
   requests are never unread. Indicators only, no pop-ups or alerts.
+* Deleting (migration 006): staff who manage accounts can delete a request asked
+  by a test account (`accounts.test_account`), with its messages, history and
+  reports, from the website ("Delete test request"). Real students' requests
+  cannot be deleted there. Every delete is in the audit log.
 * Students and guides can report a request at any time.
 * **Supervision setting** (`supervision_mode`, changed by `manage_accounts`, logged):
   * `all_requests` (default, matches the flow): support staff can read every thread.
