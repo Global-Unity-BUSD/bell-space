@@ -22,7 +22,7 @@ const FIXTURES: SeedAccount[] = [
   { email: 'student1@bellspace.test', name: 'Sam', kind: 'student' },
   { email: 'student2@bellspace.test', name: 'Riley', kind: 'student' },
   { email: 'guide1@bellspace.test', name: 'Gina', kind: 'student', guide: { topics: ['navigation', 'new_student'], languages: ['en', 'es'] } },
-  { email: 'guide2@bellspace.test', name: 'Omar', kind: 'student', guide: { topics: ['clubs', 'other'], languages: ['en', 'hy'] } },
+  { email: 'guide2@bellspace.test', name: 'Omar', kind: 'student', guide: { topics: ['clubs_events', 'other'], languages: ['en', 'hy'] } },
   { email: 'staff-updates@bellspace.test', name: 'Uma (Updates)', kind: 'staff', permissions: ['updates'] },
   { email: 'staff-support@bellspace.test', name: 'Sofia (Support)', kind: 'staff', permissions: ['support'] },
   { email: 'staff-admin@bellspace.test', name: 'Max (Accounts)', kind: 'staff', permissions: ['manage_accounts'] },

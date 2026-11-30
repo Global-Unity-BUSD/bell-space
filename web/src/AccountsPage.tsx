@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 import {
-  languageLabel, LIMITS, STAFF_TYPES, staffTypeLabel, topicLabel,
-  type AccountRow, type AuditEntry, type Me, type SupervisionMode,
+  languageLabel, LIMITS, SECTION_TOPICS, STAFF_TYPES, staffTypeLabel, topicLabel,
+  type AccountRow, type AuditEntry, type Me, type SupervisionMode, type Topic,
 } from '../../shared/api.ts';
 import { api, errorText, formatDateTime } from './api.ts';
 
@@ -28,9 +28,33 @@ function TypeChoice({ value, onChange, disabled }: { value: StaffTypeId | null; 
   );
 }
 
+/** "Sports", or "General questions" for staff with no section. */
+const sectionText = (sections: Topic[]) => (sections.length ? sections.map(topicLabel).join(', ') : 'General questions');
+
+/** Which chat sections a staff member handles. They see only those conversations. */
+function SectionChoice({ value, onChange }: { value: Topic[]; onChange: (s: Topic[]) => void }) {
+  return (
+    <fieldset className="fields" style={{ border: 0, padding: 0, margin: 0 }}>
+      <legend className="field" style={{ marginBottom: 6 }}>Chat section</legend>
+      {SECTION_TOPICS.map((s) => (
+        <label key={s} className="check">
+          <input type="checkbox" checked={value.includes(s)}
+            onChange={(e) => onChange(e.target.checked ? [...value, s] : value.filter((x) => x !== s))} />
+          <span>{topicLabel(s)}</span>
+        </label>
+      ))}
+      <p className="hint">
+        Staff see and answer only the conversations in their sections. With no section, they get the general questions
+        (Navigation, New student help, Other) and none of the sections.
+      </p>
+    </fieldset>
+  );
+}
+
 function NewStaff({ onDone }: { onDone: () => void }) {
   const [f, setF] = useState({ display_name: '', email: '', password: '' });
   const [type, setType] = useState<StaffTypeId>('chats');
+  const [sections, setSections] = useState<Topic[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -40,7 +64,7 @@ function NewStaff({ onDone }: { onDone: () => void }) {
     try {
       await api('POST', '/v1/admin/accounts', {
         display_name: f.display_name.trim(), email: f.email.trim(), password: f.password, kind: 'staff',
-        permissions: STAFF_TYPES.find((t) => t.id === type)!.permissions,
+        permissions: STAFF_TYPES.find((t) => t.id === type)!.permissions, sections,
       });
       onDone();
     } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
@@ -54,6 +78,7 @@ function NewStaff({ onDone }: { onDone: () => void }) {
         </label>
         <label className="field">School email<input type="email" value={f.email} required onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
         <TypeChoice value={type} onChange={setType} />
+        <SectionChoice value={sections} onChange={setSections} />
         <label className="field">First password <span className="hint">At least 8 characters. Give it to the person privately.</span>
           <input type="password" autoComplete="new-password" minLength={8} required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
         </label>
@@ -69,6 +94,7 @@ function NewStaff({ onDone }: { onDone: () => void }) {
 
 function EditStaff({ account, me, onDone }: { account: AccountRow; me: Me; onDone: () => void }) {
   const [type, setType] = useState<StaffTypeId | null>(typeOf(account));
+  const [sections, setSections] = useState<Topic[]>(account.sections ?? []);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,8 +104,10 @@ function EditStaff({ account, me, onDone }: { account: AccountRow; me: Me; onDon
     setError(null);
     try { await api('PATCH', `/v1/admin/accounts/${account.id}`, body); onDone(); } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
   };
-  const changed = type !== typeOf(account) || password;
+  const sectionsChanged = [...sections].sort().join() !== [...(account.sections ?? [])].sort().join();
+  const changed = type !== typeOf(account) || password || sectionsChanged;
   const save = () => patch({
+    ...(sectionsChanged ? { sections } : {}),
     ...(type && type !== typeOf(account) ? { permissions: STAFF_TYPES.find((t) => t.id === type)!.permissions } : {}),
     ...(password ? { password } : {}),
   });
@@ -96,6 +124,7 @@ function EditStaff({ account, me, onDone }: { account: AccountRow; me: Me; onDon
         </dl>
         <TypeChoice value={type} onChange={setType} disabled={self} />
         {self && <p className="hint">You cannot change your own access. Another Chats + Updates staff member can.</p>}
+        <SectionChoice value={sections} onChange={setSections} />
         {!typeOf(account) && <p className="alert warn">This account has a custom set of permissions ({staffTypeLabel(account.permissions)}). Choose a type to replace it.</p>}
         <label className="field">New password <span className="hint">Optional. Signs the account out everywhere.</span>
           <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -177,13 +206,14 @@ export function AccountsPage({ me }: { me: Me }) {
             {!accounts ? <p className="muted" style={{ padding: 14 }}>Loading…</p> : (
               <div className="table-wrap">
                 <table className="table">
-                  <thead><tr><th>Name</th><th>Access</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Name</th><th>Access</th><th>Chat section</th><th>Status</th></tr></thead>
                   <tbody>
                     {staff.map((a) => (
                       <tr key={a.id} className={`clickable ${editing !== 'new' && editing?.id === a.id ? 'selected' : ''} ${a.disabled ? 'dim' : ''}`}
                         onClick={() => setEditing(a)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setEditing(a); }}>
                         <td><strong>{a.display_name}</strong>{a.id === me.id && <span className="muted"> (you)</span>}<div className="small muted">{a.email}</div></td>
                         <td>{staffTypeLabel(a.permissions)}</td>
+                        <td className="small">{sectionText(a.sections ?? [])}</td>
                         <td>{a.disabled ? <span className="tag danger">Disabled</span> : <span className="tag ok">Active</span>}</td>
                       </tr>
                     ))}

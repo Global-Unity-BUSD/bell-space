@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-import { LIMITS, type Guide, type Report, type RequestEvent, type RequestMessage, type SupportRequest } from '../../../shared/api.ts';
+import { LIMITS, TOPIC_IDS, type Guide, type Report, type RequestEvent, type RequestMessage, type SupportRequest } from '../../../shared/api.ts';
 import { need, needPermission } from '../auth.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../errors.ts';
@@ -43,7 +43,8 @@ export function registerSupport(app: FastifyInstance, db: Db) {
       body: {
         type: 'object', required: ['topic', 'question'], additionalProperties: false,
         properties: {
-          topic: { enum: ['navigation', 'new_student', 'clubs', 'other'] },
+          // 'clubs' is the old name of clubs_events (app versions before sections).
+          topic: { enum: [...TOPIC_IDS, 'clubs'] },
           language: { type: ['string', 'null'], pattern: '^[a-z]{2,3}$' },
           question: text(LIMITS.question),
         },
@@ -53,7 +54,7 @@ export function registerSupport(app: FastifyInstance, db: Db) {
     const me = need(req);
     const b = req.body as { topic: string; language?: string | null; question: string };
     const [request] = await db.as(me.id, (tx) =>
-      tx.query<SupportRequest>('select * from submit_request($1, $2, $3)', [b.topic, b.language ?? null, b.question]));
+      tx.query<SupportRequest>('select * from submit_request($1, $2, $3)', [b.topic === 'clubs' ? 'clubs_events' : b.topic, b.language ?? null, b.question]));
     return { request };
   });
 
@@ -118,6 +119,8 @@ export function registerSupport(app: FastifyInstance, db: Db) {
   };
   action('assign', 'assign_guide', { name: 'guide_id', schema: { type: 'string', format: 'uuid' }, required: true });
   action('keep', 'keep_with_staff');
+  // Move a request still in To review to another section (or the general topics).
+  action('forward', 'forward_request', { name: 'topic', schema: { enum: TOPIC_IDS }, required: true });
   action('decline', 'decline_request', { name: 'reason', schema: optionalText(LIMITS.reason) });
   action('done', 'mark_guide_done', { name: 'note', schema: optionalText(LIMITS.reason) });
   action('resolve', 'resolve_request', { name: 'note', schema: optionalText(LIMITS.note) });

@@ -60,6 +60,13 @@ submitted ──(staff assigns)──→ with_guide ──(guide marks done)─�
     └──(staff messages during review)──→ with_staff (not sensitive) ──(staff assigns)──→ with_guide
 ```
 
+* **Sections** (migration 007): Classes & Academic Planning, College & Career,
+  Sports, and Clubs & School Events. The student picks one (or a general topic:
+  Navigation, New student help, Other). Only staff assigned to that section
+  (`staff_sections`, set on the Accounts page) see, receive and answer it;
+  staff with no section get only the general topics. This is enforced in the
+  database rules (`staff_covers`), not only in the website. Staff can forward a
+  request still in To review to another section; they then lose access to it.
 * A student submits a question (topic, optional language). At most 2 open requests.
   A student may withdraw a request while it is still `submitted`.
 * Support staff review it and either assign a guide (no automatic matching) or

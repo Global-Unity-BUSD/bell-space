@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { testDb, type Who } from './helpers.ts';
 
-type Req = { id: string; status: string; guide_id: string | null; staff_id: string | null; sensitive: boolean };
+type Req = { id: string; status: string; guide_id: string | null; staff_id: string | null; sensitive: boolean; topic: string };
 
 async function setup() {
   const t = await testDb();
@@ -72,11 +72,11 @@ test('students submit (guides too), at most two open; staff cannot ask', async (
   const t = await setup();
   await t.ask('sam', 'one');
   await t.ask('sam', 'two');
-  await t.fails('sam', `select * from submit_request('clubs', null, 'three')`, [], /two open requests/);
+  await t.fails('sam', `select * from submit_request('clubs_events', null, 'three')`, [], /two open requests/);
   const g = await t.ask('gina', 'A guide asking for help');
   assert.equal(g.status, 'submitted');
-  await t.fails('sofia', `select * from submit_request('clubs', null, 'staff?')`, [], /Only students/);
-  await t.fails('sam', `insert into support_requests (student_id, student_name, topic, question) values ($1, 'Sam', 'clubs', 'x')`,
+  await t.fails('sofia', `select * from submit_request('clubs_events', null, 'staff?')`, [], /Only students/);
+  await t.fails('sam', `insert into support_requests (student_id, student_name, topic, question) values ($1, 'Sam', 'clubs_events', 'x')`,
     [t.ids.sam], /permission denied/);
 });
 
@@ -278,6 +278,59 @@ test('deleting requests: account managers only, test accounts only, everything a
   await t.fails('max', 'select delete_test_request($1)', [test.id], /does not exist/);
 });
 
+test('sections: only that section’s staff see and act on a conversation; general staff get the other topics; forwarding', async () => {
+  const t = await setup();
+  // Sofia handles Sports, Max (also the account manager) Classes & Academic Planning, Uma is general Chats staff.
+  await t.db.owner(async (tx) => {
+    await tx.query(`insert into staff_permissions (account_id, permission) values ($1, 'support'), ($2, 'support')`, [t.ids.max, t.ids.uma]);
+  });
+  await t.fails('sofia', `select set_staff_sections($1, '{sports}')`, [t.ids.sofia], /manage accounts/);
+  await t.rows('max', `select set_staff_sections($1, '{sports}')`, [t.ids.sofia]);
+  await t.rows('max', `select set_staff_sections($1, '{academics}')`, [t.ids.max]);
+  await t.fails('max', `select set_staff_sections($1, '{library}')`, [t.ids.sofia], /Unknown section/);
+  await t.fails('max', `select set_staff_sections($1, '{sports}')`, [t.ids.sam], /Sections are for staff/);
+
+  const sports = await t.ask('sam', 'When are soccer tryouts?', 'sports');
+  const general = await t.ask('sam', 'Where is room 1155?', 'navigation');
+  const classes = await t.ask('riley', 'Can I change my math class?', 'academics');
+  const clubs = await t.ask('riley', 'How do I join robotics?', 'clubs_events');
+  const ids = async (who: Who) => (await t.rows<{ id: string }>(who, 'select id from support_requests order by created_at', [])).map((r) => r.id);
+  assert.deepEqual(await ids('sofia'), [sports.id], 'Sports staff see only Sports');
+  assert.deepEqual(await ids('max'), [classes.id], 'Academics staff see only Classes & Academic Planning');
+  assert.deepEqual(await ids('uma'), [general.id], 'general staff see only the general topics');
+  for (const who of ['sofia', 'max', 'uma'] as Who[]) assert.ok(!(await ids(who)).includes(clubs.id), 'nobody outside Clubs sees it');
+  assert.deepEqual(await ids('riley'), [classes.id, clubs.id], 'students still see their own');
+
+  // No acting on another section's conversation, even by id.
+  await t.fails('sofia', 'select * from assign_guide($1, $2)', [classes.id, t.ids.gina], /Not your request/);
+  await t.fails('sofia', 'select * from keep_with_staff($1)', [classes.id], /Not your request/);
+  await t.fails('sofia', 'select * from resolve_request($1, null)', [classes.id], /Not your request/);
+  await t.fails('sofia', 'select * from send_message($1, $2)', [classes.id, 'Hi'], /Not your request/);
+  await t.fails('sofia', 'select * from forward_request($1, $2)', [classes.id, 'sports'], /Not your request/);
+  assert.equal((await t.messages('sofia', classes.id)).length, 0);
+  assert.deepEqual(await t.rows('sofia', 'select id from request_events where request_id = $1', [classes.id]), []);
+  assert.deepEqual((await t.rows<{ id: string }>('sofia', 'select unread_requests() as id', [])).map((r) => r.id), [sports.id]);
+  await t.rows('riley', 'select * from report_request($1, $2)', [classes.id, 'Test report']);
+  assert.deepEqual(await t.rows('sofia', 'select id from reports', []), [], 'reports stay in their section');
+  assert.equal((await t.rows('max', 'select id from reports', [])).length, 1);
+
+  // The section's own staff work as before: assign a guide, message, resolve.
+  assert.equal((await t.one<Req>('sofia', 'select * from assign_guide($1, $2)', [sports.id, t.ids.gina])).status, 'with_guide');
+  assert.equal((await t.send('sofia', sports.id, 'Gina will help you')).sender_role, 'staff');
+
+  // Forwarding: only while in To review, only to a different section, and the sender then loses access.
+  await t.fails('sofia', 'select * from forward_request($1, $2)', [sports.id, 'academics'], /still in To review/);
+  await t.fails('uma', 'select * from forward_request($1, $2)', [general.id, 'navigation'], /already in that section/);
+  const moved = await t.one<Req>('uma', 'select * from forward_request($1, $2)', [general.id, 'sports']);
+  assert.equal(moved.topic, 'sports');
+  assert.deepEqual(await ids('uma'), [], 'general staff no longer see it');
+  assert.deepEqual(await ids('sofia'), [sports.id, general.id], 'Sports staff now do');
+  assert.ok((await t.rows<{ id: string }>('sofia', 'select unread_requests() as id', [])).some((r) => r.id === general.id), 'and it is new to them');
+  const forwarded = await t.rows<{ detail: string }>('sofia', `select detail from request_events where request_id = $1 and kind = 'forwarded'`, [general.id]);
+  assert.deepEqual(forwarded.map((e) => e.detail), ['navigation > sports']);
+  await t.fails('sam', 'select * from forward_request($1, $2)', [general.id, 'other'], /Not your request/);
+});
+
 test('sensitive requests stay with staff: no guide ever sees them', async () => {
   const t = await setup();
   const r = await t.ask('sam', 'Something private');
@@ -343,8 +396,8 @@ test('account management: managers only; no self-lockout; disabling ends session
   await t.fails('sofia', `select create_account('new@bellspace.test', 'New', 'student')`, [], /manage accounts/);
   const { id } = await t.one<{ id: string }>('max', `select create_account('new@bellspace.test', 'New', 'student') as id`);
   await t.rows('max', 'select set_account_password($1, $2)', [id, 'scrypt$hash']);
-  await t.rows('max', `select set_guide_profile($1, '{clubs}', '{en}', true)`, [id]);
-  await t.fails('max', `select set_guide_profile($1, '{clubs}', '{en}', true)`, [t.ids.sofia], /Guides are student accounts/);
+  await t.rows('max', `select set_guide_profile($1, '{clubs_events}', '{en}', true)`, [id]);
+  await t.fails('max', `select set_guide_profile($1, '{clubs_events}', '{en}', true)`, [t.ids.sofia], /Guides are student accounts/);
   await t.fails('max', `select set_staff_permissions($1, '{support}')`, [t.ids.sam], /for staff accounts/);
   await t.fails('max', `select set_staff_permissions($1, '{support}')`, [t.ids.max], /your own account management/);
   await t.rows('max', `select set_staff_permissions($1, '{support,manage_accounts}')`, [t.ids.max]);
@@ -355,7 +408,7 @@ test('account management: managers only; no self-lockout; disabling ends session
   assert.equal((await t.rows(null, `select * from session_resolve('h1')`)).length, 1);
   await t.rows('max', 'select set_account_disabled($1, true)', [t.ids.sam]);
   assert.equal((await t.rows(null, `select * from session_resolve('h1')`)).length, 0);
-  await t.fails('sam', `select * from submit_request('clubs', null, 'x')`, [], /Only students/);
+  await t.fails('sam', `select * from submit_request('clubs_events', null, 'x')`, [], /Only students/);
   const audit = await t.rows<{ action: string }>('max', 'select action from audit_log order by id');
   assert.deepEqual(audit.map((a) => a.action),
     ['create_account', 'set_password', 'set_guide_profile', 'set_permissions', 'disable_account']);

@@ -4,7 +4,8 @@
 
 export type AccountKind = 'student' | 'staff';
 export type StaffPermission = 'updates' | 'support' | 'manage_accounts';
-export type Topic = 'navigation' | 'new_student' | 'clubs' | 'other';
+/** What a request is about. The first four are sections: only staff assigned to that section see them (server/migrations/007_sections.sql). */
+export type Topic = 'academics' | 'college_career' | 'sports' | 'clubs_events' | 'navigation' | 'new_student' | 'other';
 export type RequestStatus = 'submitted' | 'with_guide' | 'follow_up' | 'with_staff' | 'resolved';
 export type SupervisionMode = 'all_requests' | 'reported_only';
 
@@ -17,6 +18,8 @@ export type Me = {
   kind: AccountKind;
   permissions: StaffPermission[];
   guide: GuideProfile | null;
+  /** Staff: the sections they handle; none = the general topics. */
+  sections?: Topic[];
 };
 
 export type SupportRequest = {
@@ -132,6 +135,7 @@ export type AccountRow = {
   created_at: string;
   permissions: StaffPermission[];
   guide: GuideProfile | null;
+  sections: Topic[];
 };
 
 export type AuditEntry = { id: number; actor_name: string | null; action: string; target_name: string | null; detail: Record<string, unknown>; created_at: string };
@@ -147,9 +151,12 @@ export type LiveHint =
 // ---------------------------------------------------------------- labels and limits
 
 export const TOPICS: { id: Topic; label: string }[] = [
+  { id: 'academics', label: 'Classes & Academic Planning' },
+  { id: 'college_career', label: 'College & Career' },
+  { id: 'sports', label: 'Sports' },
   { id: 'navigation', label: 'Navigation' },
   { id: 'new_student', label: 'New student help' },
-  { id: 'clubs', label: 'Clubs' },
+  { id: 'clubs_events', label: 'Clubs & School Events' },
   { id: 'other', label: 'Other' },
 ];
 export const LANGUAGES: { id: string; label: string }[] = [
@@ -192,6 +199,10 @@ export function staffTypeLabel(permissions: StaffPermission[]) {
 export const LIMITS = { message: 1000, question: 1000, reason: 500, note: 1000, title: 120, location: 120, body: 600, name: 60 };
 
 export const topicLabel = (t: Topic) => TOPICS.find((x) => x.id === t)?.label ?? 'Other';
+export const TOPIC_IDS = TOPICS.map((t) => t.id);
+/** Sections: requests only that section's staff see. Staff with no section get the other topics. */
+export const SECTION_TOPICS: Topic[] = ['academics', 'college_career', 'sports', 'clubs_events'];
+export const isSection = (t: Topic) => SECTION_TOPICS.includes(t);
 export const languageLabel = (l: string | null) => (l ? LANGUAGES.find((x) => x.id === l)?.label ?? l : 'Any language');
 
 /** null when fine, otherwise a short message for the person typing. */

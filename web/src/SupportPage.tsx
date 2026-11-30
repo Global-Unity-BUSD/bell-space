@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import {
-  checkText, languageLabel, LIMITS, STATUS_LABEL, topicLabel,
-  type Guide, type Me, type Report, type RequestEvent, type RequestMessage, type RequestStatus, type SupportRequest,
+  checkText, languageLabel, LIMITS, STATUS_LABEL, TOPICS, topicLabel,
+  type Guide, type Me, type Report, type Topic, type RequestEvent, type RequestMessage, type RequestStatus, type SupportRequest,
 } from '../../shared/api.ts';
 import { announceRead, api, errorText, formatDateTime, timeAgo, useLive } from './api.ts';
 
@@ -31,6 +31,7 @@ const STATUS_TAG: Record<RequestStatus, string> = {
 const EVENT_LABEL: Record<string, string> = {
   submitted: 'Submitted', declined: 'Declined', guide_done: 'Marked done', kept_by_staff: 'Kept with staff',
   taken_by_staff: 'Taken by staff (messaged during review)',
+  forwarded: 'Forwarded',
   resolved: 'Resolved', withdrawn: 'Withdrawn', reported: 'Reported', report_resolved: 'Report handled', viewed: 'Viewed',
 };
 
@@ -38,6 +39,11 @@ const EVENT_LABEL: Record<string, string> = {
 function eventText(e: RequestEvent) {
   const by = e.actor_name ? ` by ${e.actor_name}` : '';
   if (e.kind === 'assigned') return `Assigned to ${e.detail ?? 'a guide'}${by}`;
+  // detail: "navigation > sports"
+  if (e.kind === 'forwarded' && e.detail) {
+    const [from, to] = e.detail.split(' > ') as [Topic, Topic];
+    return `Forwarded${by}: ${topicLabel(from)} → ${topicLabel(to)}`;
+  }
   return `${EVENT_LABEL[e.kind] ?? e.kind}${by}${e.detail ? `: ${e.detail}` : ''}`;
 }
 
@@ -113,6 +119,7 @@ function Thread({ detail, me, onSent }: { detail: Detail; me: Me; onSent: () => 
 function Actions({ detail, guides, onChanged }: { detail: Detail; guides: Guide[]; onChanged: () => void }) {
   const r = detail.request;
   const [guide, setGuide] = useState('');
+  const [target, setTarget] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -151,6 +158,22 @@ function Actions({ detail, guides, onChanged }: { detail: Detail; guides: Guide[
                 if (confirm('Keep this request with staff? No guide will see it. Use this for counseling, safety and private matters.')) run('keep');
               }}>Keep with staff (sensitive)</button>
             )}
+          </div>
+        </>
+      )}
+      {r.status === 'submitted' && (
+        <>
+          <label className="field">Forward to another section <span className="hint">If the student picked the wrong one. You will no longer see it.</span>
+            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">Choose a section…</option>
+              {TOPICS.filter((t) => t.id !== r.topic).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
+          </label>
+          <div className="actions">
+            <button className="btn" disabled={busy || !target} onClick={() => {
+              const to = TOPICS.find((t) => t.id === target)!.label;
+              if (confirm(`Forward this request to ${to}? Only that section's staff will see it.`)) run('forward', { topic: target });
+            }}>Forward</button>
           </div>
         </>
       )}
@@ -206,7 +229,7 @@ function RequestDetail({ id, me, overview, hint, onChanged, onRead, onDeleted }:
       <div className="panel-body">
         <dl className="details">
           <dt>Student</dt><dd>{r.student_name}</dd>
-          <dt>Topic</dt><dd>{topicLabel(r.topic)}</dd>
+          <dt>Section</dt><dd>{topicLabel(r.topic)}</dd>
           <dt>Language</dt><dd>{languageLabel(r.language)}</dd>
           <dt>Submitted</dt><dd>{formatDateTime(r.created_at)}</dd>
           {r.guide_name && <><dt>Student guide</dt><dd>{r.guide_name}{r.assigned_at ? `, since ${formatDateTime(r.assigned_at)}` : ''}</dd></>}
@@ -273,6 +296,11 @@ export function SupportPage({ me }: { me: Me }) {
       <div>
         <h1>Chats</h1>
         <p>
+          <strong>
+            {me.sections?.length
+              ? `Your section${me.sections.length > 1 ? 's' : ''}: ${me.sections.map(topicLabel).join(', ')}. `
+              : 'General questions (Navigation, New student help, Other). '}
+          </strong>
           {overview?.supervision_mode === 'reported_only'
             ? 'Supervision: messages are visible only for reported requests and staff follow-up. Every view is recorded.'
             : 'Supervision: support staff can read every conversation. Every view is recorded.'}

@@ -179,6 +179,27 @@ test('delete over HTTP: account managers delete test requests; the detail says w
   assert.match(refused.body.error, /test accounts/);
 });
 
+test('sections over HTTP: managers assign sections, staff see theirs, forward moves a request; old "clubs" still accepted', async () => {
+  const t = await setup();
+  assert.equal((await t.call('max', 'PATCH', `/v1/admin/accounts/${t.ids.sofia}`, { sections: ['sports'] })).status, 200);
+  assert.equal((await t.call('max', 'PATCH', `/v1/admin/accounts/${t.ids.sofia}`, { sections: ['library'] })).status, 400);
+  assert.deepEqual((await t.call('sofia', 'GET', '/v1/me')).body.me.sections, ['sports']);
+  assert.equal((await t.call('sam', 'GET', '/v1/me')).body.me.sections, undefined);
+  const accounts = (await t.call('max', 'GET', '/v1/admin/accounts')).body.accounts as { id: string; sections: string[] }[];
+  assert.deepEqual(accounts.find((a) => a.id === t.ids.sofia)!.sections, ['sports']);
+
+  const old = await t.call('riley', 'POST', '/v1/support/requests', { topic: 'clubs', question: 'Robotics?' });
+  assert.equal(old.body.request.topic, 'clubs_events');
+  const id = (await t.call('sam', 'POST', '/v1/support/requests', { topic: 'navigation', question: 'Tryouts?' })).body.request.id as string;
+  assert.deepEqual((await t.call('sofia', 'GET', '/v1/support')).body.requests, []);
+  // Sofia (Sports) cannot touch a general request; Uma would, but here we give it to Sports via a general staff member.
+  assert.equal((await t.call('sofia', 'POST', `/v1/support/requests/${id}/forward`, { topic: 'other' })).status, 403);
+  await t.db.owner((tx) => tx.query(`insert into staff_permissions (account_id, permission) values ($1, 'support')`, [t.ids.uma]));
+  assert.equal((await t.call('uma', 'POST', `/v1/support/requests/${id}/forward`, { topic: 'sports' })).body.request.topic, 'sports');
+  assert.deepEqual((await t.call('sofia', 'GET', '/v1/support')).body.requests.map((r: { id: string }) => r.id), [id]);
+  assert.equal((await t.call('uma', 'POST', `/v1/support/requests/${id}/forward`, { topic: 'nowhere' })).status, 400);
+});
+
 test('support flow over HTTP: submit → assign → chat → decline → reassign → done → follow-up → resolve', async () => {
   const t = await setup();
   const asked = await t.call('sam', 'POST', '/v1/support/requests', { topic: 'navigation', question: 'Where is the library?' });
@@ -232,7 +253,7 @@ test('support: reports, sensitive requests and the supervision setting', async (
   assert.equal((await t.call('sofia', 'POST', `/v1/support/requests/${id}/keep`, {})).body.request.status, 'with_staff');
   assert.equal((await t.call('sofia', 'POST', `/v1/support/requests/${id}/messages`, { body: 'I am here.' })).status, 200);
 
-  const r = await t.call('riley', 'POST', '/v1/support/requests', { topic: 'clubs', question: 'Robotics club?' });
+  const r = await t.call('riley', 'POST', '/v1/support/requests', { topic: 'other', question: 'Robotics club?' });
   const rid = r.body.request.id as string;
   const guides = (await t.call('sofia', 'GET', '/v1/support')).body.guides;
   await t.call('sofia', 'POST', `/v1/support/requests/${rid}/assign`, { guide_id: guides[1].id });
@@ -274,8 +295,8 @@ test('accounts: managers create, change roles, reset passwords and disable', asy
   const riley = list.body.accounts.find((a: { email: string }) => a.email === EMAIL.riley);
   assert.equal(riley.guide, null);
   assert.equal((await t.call('max', 'PATCH', `/v1/admin/accounts/${riley.id}`,
-    { guide: { topics: ['clubs'], languages: ['en'], active: true } })).status, 200);
-  assert.equal((await t.call('riley', 'GET', '/v1/me')).body.me.guide.topics[0], 'clubs');
+    { guide: { topics: ['clubs_events'], languages: ['en'], active: true } })).status, 200);
+  assert.equal((await t.call('riley', 'GET', '/v1/me')).body.me.guide.topics[0], 'clubs_events');
   assert.equal((await t.call('max', 'PATCH', `/v1/admin/accounts/${riley.id}`, { disabled: true })).status, 200);
   assert.equal((await t.call('riley', 'GET', '/v1/me')).status, 401, 'disabled account is signed out');
 

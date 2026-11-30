@@ -2,7 +2,7 @@ import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type Bina
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
-import type { Me, StaffPermission } from '../../shared/api.ts';
+import type { Me, StaffPermission, Topic } from '../../shared/api.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { HttpError } from './errors.ts';
@@ -63,7 +63,9 @@ export async function loadMe(db: Db, tokenHash: string): Promise<Me | null> {
       'select permission::text as permission from staff_permissions where account_id = $1 order by 1', [account.id]);
     const [guide] = await tx.query<Me['guide'] & object>(
       'select topics::text[] as topics, languages, active from guide_profiles where account_id = $1', [account.id]);
-    return { ...account, permissions: perms.map((p) => p.permission), guide: guide ?? null };
+    const sections = await tx.query<{ section: Topic }>('select section from staff_sections where account_id = $1 order by 1', [account.id]);
+    return { ...account, permissions: perms.map((p) => p.permission), guide: guide ?? null,
+      ...(account.kind === 'staff' ? { sections: sections.map((s) => s.section) } : {}) };
   });
 }
 

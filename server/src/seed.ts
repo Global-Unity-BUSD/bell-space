@@ -8,6 +8,8 @@ export type SeedAccount = {
   name: string;
   kind: 'student' | 'staff';
   permissions?: ('updates' | 'support' | 'manage_accounts')[];
+  /** Chat sections a support staff member handles (none = the general topics). */
+  sections?: ('academics' | 'college_career' | 'sports' | 'clubs_events')[];
   guide?: { topics: string[]; languages: string[] };
   test?: boolean;
 };
@@ -30,6 +32,10 @@ export async function upsertAccount(db: Db, a: SeedAccount, hash?: string): Prom
     for (const p of a.permissions ?? []) {
       await tx.query('insert into public.staff_permissions (account_id, permission) values ($1, $2)', [id, p]);
     }
+    await tx.query('delete from public.staff_sections where account_id = $1', [id]);
+    for (const section of a.sections ?? []) {
+      await tx.query('insert into public.staff_sections (account_id, section) values ($1, $2)', [id, section]);
+    }
     if (a.guide) {
       await tx.query(`insert into public.guide_profiles (account_id, topics, languages, active) values ($1, $2::text[]::public.request_topic[], $3::text[], true)
         on conflict (account_id) do update set topics = excluded.topics, languages = excluded.languages, active = true`,
@@ -49,9 +55,14 @@ export const TEST_ACCOUNTS: SeedAccount[] = [
   { email: 'guide1@bellspace.test', name: 'Gina', kind: 'student',
     guide: { topics: ['navigation', 'new_student'], languages: ['en', 'es'] } },
   { email: 'guide2@bellspace.test', name: 'Omar', kind: 'student',
-    guide: { topics: ['clubs', 'other'], languages: ['en', 'hy'] } },
+    guide: { topics: ['clubs_events', 'other'], languages: ['en', 'hy'] } },
   { email: 'staff-chats@bellspace.test', name: 'Sofia', kind: 'staff', permissions: ['support'] },
   { email: 'staff-admin@bellspace.test', name: 'Max', kind: 'staff', permissions: ['support', 'updates', 'manage_accounts'] },
+  // One staff member per chat section: each sees only that section's conversations.
+  { email: 'staff-academics@bellspace.test', name: 'Andrea', kind: 'staff', permissions: ['support'], sections: ['academics'] },
+  { email: 'staff-college@bellspace.test', name: 'Carlos', kind: 'staff', permissions: ['support'], sections: ['college_career'] },
+  { email: 'staff-sports@bellspace.test', name: 'Sean', kind: 'staff', permissions: ['support'], sections: ['sports'] },
+  { email: 'staff-clubs@bellspace.test', name: 'Clara', kind: 'staff', permissions: ['support'], sections: ['clubs_events'] },
 ].map((a) => ({ ...a, test: true }) as SeedAccount);
 
 /** Disable earlier test accounts that are no longer in TEST_ACCOUNTS. */
