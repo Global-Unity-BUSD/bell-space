@@ -14,6 +14,7 @@
 * [../server/README.md](../server/README.md): running the server, test accounts, API summary.
 * [supabase-pilot.md](supabase-pilot.md): the earlier Supabase pilot, kept as a fallback
   (`EXPO_PUBLIC_BACKEND=supabase`).
+* [security.md](security.md): how Bell Space is protected, what is done, and what is next.
 
 ## Campus map and navigation
 
@@ -23,6 +24,7 @@
 * [positioning-experiment.md](positioning-experiment.md): the iPhone live-location experiment.
 * [map-rendering-issue.md](map-rendering-issue.md): the Android rendering investigation.
 * [../apps/src/map/README.md](../apps/src/map/README.md): map rendering and level-of-detail internals.
+* [performance.md](performance.md): performance targets, how to measure, what keeps the app smooth.
 * [../tools/campus-trace/README.md](../tools/campus-trace/README.md): how the floor SVGs were traced.
 
 ## History

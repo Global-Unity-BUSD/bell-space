@@ -21,7 +21,7 @@ Staff website, either:
 
 Test accounts (`@bellspace.test`, fictional): `student1`, `student2`,
 `guide1`, `guide2` (students who are also guides), `staff-chats` (Chats) and
-`staff-admin` (Chats + Updates, which also manages accounts). Students and
+`staff-admin` (Chats + Announcements, which also manages accounts). Students and
 guides use the app; the website is for staff.
 
 ## The app against this server
@@ -68,8 +68,15 @@ Everyone else is created on the website (Accounts). `seed:test` refuses to run
 when `BELL_ENV=production`. Migrations run on start (`MIGRATE_ON_START=false` to
 turn that off and use `npm run migrate`).
 
-Environment: `BELL_ENV`, `DATABASE_URL`, `HOST`, `PORT`, `DATA_DIR`, `WEB_DIR`,
-`TRUST_PROXY`, `COOKIE_SECURE`, `APP_SESSION_DAYS` (60), `WEB_SESSION_DAYS` (1).
+Environment: `BELL_ENV`, `DATABASE_URL` (everyday login, member of `app_user`),
+`AUTH_DATABASE_URL` (sign-in login, member of `auth_user`), `MIGRATE_DATABASE_URL` (owner,
+migrations at start-up only), `DB_SETUP_ROLES` (`true`: create/update the two logins from
+their URLs), `HOST`, `PORT`, `DATA_DIR`, `WEB_DIR`, `TRUST_PROXY` (`true` = one proxy, a hop
+count, or proxy addresses; never all hops), `COOKIE_SECURE`, `APP_SESSION_DAYS` (60),
+`WEB_SESSION_DAYS` (1). See [../docs/security.md](../docs/security.md).
+
+Rate limits (`src/limits.ts`) answer 429: failed sign-ins, and per account messages,
+new questions, reports, uploads and pin changes. Rule errors from the database answer 409.
 
 ## API summary
 
@@ -80,8 +87,11 @@ Environment: `BELL_ENV`, `DATABASE_URL`, `HOST`, `PORT`, `DATA_DIR`, `WEB_DIR`,
 | Sections | Staff `sections` on `/v1/me` and in `/v1/admin/accounts` (set with `PATCH /v1/admin/accounts/:id` `{ sections }`); `POST /v1/support/requests/:id/forward` `{ topic }` while in To review |
 | Delete test request | `DELETE /v1/support/requests/:id` (manage accounts; test accounts' requests only; logged in the audit log). The detail includes `can_delete` |
 | Unread (staff) | `GET /v1/support` includes `unread` (request ids with something new for you); opening `GET /v1/support/requests/:id` marks it read |
-| Updates | `GET /v1/updates` (public), `POST`/`PATCH`/`DELETE /v1/updates[/:id]` (with optional `translations`: `{ es, hy, ru: { title, location, body } }`), `POST /v1/updates/photos`, `GET /v1/updates/photos/:name` |
-| Support | `GET /v1/support`, `POST /v1/support/requests`, `GET /v1/support/requests/:id?after=`, `POST …/:id/messages`, `…/assign`, `…/keep`, `…/decline`, `…/done`, `…/resolve`, `…/withdraw`, `…/report`, `POST /v1/support/reports/:id/resolve` |
+| Ending | `POST /v1/support/requests/:id/end` `{ reason }`: the student or the assigned guide; moves it to Follow-up, and the guide stops writing. Reports are accepted for 7 days after resolution; the detail includes `my_report_open` |
+| Pins | `POST /v1/support/requests/:id/pin` `{ pinned }` (your own, at most 5, only requests you can see); `GET /v1/support` includes `pinned` |
+| Announcement details | `/v1/updates` fields `ends_at`, `deadline_at`, `kind`, `grades` (9-12), `audience_note`, `photos` (up to 4; the first is also `photo_path`), `files` (up to 4 PDFs, uploaded with `POST /v1/updates/files`, field `file`, 10 MB) and `links` (up to 4 `{ label, url }`, https only). Checked by the server and the database (migration 012) |
+| Updates | `GET /v1/updates` (public), `POST`/`PATCH`/`DELETE /v1/updates[/:id]` (with optional `translations`: `{ es, hy, ru: { title, location, body } }`), `POST /v1/updates/photos`, `GET /v1/updates/photos/:name`, `POST /v1/updates/files`, `GET /v1/updates/files/:name` (PDFs) |
+| Support | `GET /v1/support`, `POST /v1/support/requests`, `GET /v1/support/requests/:id?after=`, `POST …/:id/messages`, `…/assign`, `…/keep`, `…/decline`, `…/end`, `…/done` (older apps), `…/resolve`, `…/withdraw`, `…/report`, `…/pin`, `POST /v1/support/reports/:id/resolve` |
 | Accounts | `GET`/`POST /v1/admin/accounts`, `PATCH /v1/admin/accounts/:id`, `GET /v1/admin/audit`, `GET /v1/admin/settings`, `PUT /v1/admin/settings/supervision` |
 | Live | `GET /v1/live` (WebSocket; the app sends `{"type":"auth","token":…}` first) |
 

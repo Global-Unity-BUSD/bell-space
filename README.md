@@ -1,7 +1,7 @@
 # Bell Space
 
 Student app for Burbank High School: indoor campus maps and directions, school
-Updates, a staff-supervised support Chat, and Q&A. Staff manage Updates and
+Announcements, a staff-supervised support Chat, and Q&A. Staff manage Announcements and
 Chat on a website. Everything runs on one school-managed server.
 
 * Scope and status: [docs/project.md](docs/project.md) and [TODO.md](TODO.md)

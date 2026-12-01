@@ -31,12 +31,13 @@ Not translated, on purpose:
 * Bell Space, Burbank High School, ASB, Global Unity and people's names. A test
   (`apps/tests/i18n.test.cjs`) fails if a translation changes one;
 * chat messages: they stay in the language they were written in;
-* Updates posts are not translated automatically. Staff can write them in other
-  languages themselves (see below);
+* announcements are not translated automatically. Staff can write them in other
+  languages themselves (see below). Link labels, the audience note and PDF file
+  names stay as staff typed them;
 * the hidden developer tools in Settings (live location, positioning readings,
   proposed routes) and the Supabase fallback's editor and sign-in.
 
-## Updates in other languages
+## Announcements in other languages
 
 Staff write an update in English on the staff website, and can also write it in
 Español, Հայերեն and Русский with the language tabs above the title in the

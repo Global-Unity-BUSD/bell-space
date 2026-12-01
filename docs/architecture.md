@@ -2,7 +2,7 @@
 
 ```text
  Phone app (apps/)                 Staff website (web/)
-   students and guides               Chats / Chats + Updates staff
+   students and guides               Chats / Chats + Announcements staff
         │ bearer token                     │ httpOnly cookie
         └──────────────┬───────────────────┘
                        ▼
@@ -18,7 +18,7 @@
 
 | Part | Stack | Notes |
 | --- | --- | --- |
-| `apps/` | Expo SDK 58, React Native 0.88, Reanimated, react-native-svg | Map, directions and live-location experiment work offline with no backend. `src/backend/mode.ts` picks the backend for sign-in, Chat and Updates. |
+| `apps/` | Expo SDK 58, React Native 0.88, Reanimated, react-native-svg | Map, directions and live-location experiment work offline with no backend. `src/backend/mode.ts` picks the backend for sign-in, Chat and Announcements. |
 | `server/` | Node 22.18+ (runs `.ts` directly), Fastify 5, `pg`, `ws` | One service. Development and tests use PGlite (real Postgres in-process) when `DATABASE_URL` is unset. |
 | `web/` | React 19, Vite | Built to `web/dist`, served by the server, so there is no second server and no cross-origin setup. |
 | `shared/` | Plain TypeScript | API shapes, labels, limits and staff types, imported by relative path. |
@@ -28,15 +28,16 @@
 
 The server signs the caller in, then runs each request in one transaction as the
 `app_user` role with `app.account_id` set. Row-level security and checked
-functions in `server/migrations/001_init.sql` decide what each account may see or
-change. Route code only checks input shape and calls those functions, so a bug in
+functions in `server/migrations/` (001 onward) decide what each account may see or
+change. Sign-in runs as a separate `auth_user` role, and the schema owner is used
+only for migrations at start-up ([security.md](security.md)). Route code only checks input shape and calls those functions, so a bug in
 the server or website cannot grant access the rules forbid. The rules are tested
 in `server/tests/rules.test.ts` against the real migration.
 
 ## Accounts
 
 * Students (and guides, who are students with a guide profile) use the app.
-* Staff use the website as one of two types: **Chats**, or **Chats + Updates**
+* Staff use the website as one of two types: **Chats**, or **Chats + Announcements**
   (which also manages accounts and the supervision setting). The server stores
   three permissions (`support`, `updates`, `manage_accounts`).
 * Passwords are scrypt hashes; sessions are random tokens stored hashed and can be
@@ -45,16 +46,28 @@ in `server/tests/rules.test.ts` against the real migration.
 ## Support chat (CLEAR 2.0)
 
 ```text
-submitted → staff assign a guide → with_guide → guide marks done → follow_up → resolved
+submitted → staff assign a guide → with_guide → student or guide ends it → follow_up → resolved
     ↑                                   │
     └──────── guide declines ───────────┘
 submitted → staff keep it (sensitive) → with_staff → resolved
 ```
 
+Students, guides and staff can pin up to 5 conversations to the top of their own
+lists. Reports are accepted while a conversation is open and for 7 days after it
+is resolved, one open report per person.
+
 No automatic matching, no messaging outside an assigned request, and sensitive
 requests never reach guides. The supervision setting (`all_requests` or
 `reported_only`) controls whether Chats staff read every thread; every staff view
 is recorded. Details: [backend-plan.md](backend-plan.md).
+
+## Announcements
+
+Staff post announcements on the website (the code, API and permission keep the
+name `updates`). Each has a section (or school-wide), a type, start, end and
+sign-up dates, grades, up to 4 photos, PDFs and https links. The server and the
+database both check them (migration 012). Students see them in the app, newest or
+upcoming first, filtered by section, type and grade.
 
 ## Live updates
 

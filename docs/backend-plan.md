@@ -42,7 +42,7 @@ BUSD-managed machine, and adding a staff website. Decided 2026-11-22.
 
 | Staff permission | Allows |
 | --- | --- |
-| `updates` | Create, edit, publish, unpublish and delete Updates; upload photos |
+| `updates` | Create, edit, publish, unpublish and delete Announcements (named Updates in the code); upload photos and PDFs |
 | `support` | Review requests, assign guides, keep sensitive requests, supervise, follow up, resolve, handle reports |
 | `manage_accounts` | Create and disable accounts, set passwords, grant permissions, manage guide profiles, change the supervision setting |
 
@@ -53,7 +53,7 @@ Test accounts (`npm run seed:test` in `server/`, refused in production):
 ## Support chat (CLEAR 2.0 flow)
 
 ```text
-submitted ──(staff assigns)──→ with_guide ──(guide marks done)──→ follow_up ──→ resolved
+submitted ──(staff assigns)──→ with_guide ──(student or guide ends it)──→ follow_up ──→ resolved
     │  ↑                           │
     │  └────(guide declines)───────┘
     ├──(staff keeps it: sensitive)──→ with_staff ──────────────────────→ resolved
@@ -95,7 +95,23 @@ submitted ──(staff assigns)──→ with_guide ──(guide marks done)─�
   by a test account (`accounts.test_account`), with its messages, history and
   reports, from the website ("Delete test request"). Real students' requests
   cannot be deleted there. Every delete is in the audit log.
-* Students and guides can report a request at any time.
+* Ending (migration 011): the student or the assigned guide can end a conversation
+  ("End conversation", with an optional note for staff). It moves to `follow_up`
+  for staff; the guide can no longer write. A student can also end a `with_staff`
+  conversation. Older apps' "Mark done" still works.
+* Reports: students and guides can report a request once it is assigned, until 7
+  days after it is resolved (migration 011), with one open report per person per
+  request (migration 010). The app shows when its report is still open.
+* Pins (migration 011): each account can pin up to 5 conversations it can see to
+  the top of its own lists, in the app and on the website. Pins are private and
+  disappear when access ends.
+* **Announcement details** (migration 012): a type (Event, College visit,
+  Volunteer / service hours, Program or internship, Scholarship / financial aid,
+  Job / work permit, Dual enrollment, Deadline / reminder), start, end and sign-up
+  dates, grades (9-12) and a short audience note, up to 4 photos (the first is the
+  card picture), 4 PDFs (10 MB each) and 4 labeled https links. The website editor
+  takes files by drag and drop. The types come from what the College and Career
+  Center posts.
 * **Supervision setting** (`supervision_mode`, changed by `manage_accounts`, logged):
   * `all_requests` (default, matches the flow): support staff can read every thread.
   * `reported_only`: support staff read the question of every request (needed
@@ -117,7 +133,11 @@ submitted ──(staff assigns)──→ with_guide ──(guide marks done)─�
    brings back the pilot's sign-in, Chat and in-app Updates editor
    (`apps/src/backend/{client,auth,api}.ts`, `ChatScreen.tsx`, `apps/supabase/`). No data
    is moved between the two. Remove it only when it is no longer wanted.
-8. Later: push notifications (needs a development build, an Apple Developer
+8. Security phase S1 (2026-11-30): separate database logins, rate limits, a
+   trusted-proxy setting, secure token storage in the app and encrypted backups
+   ([security.md](security.md)). S2 and S3 come later.
+9. Ending, reports and pins in chats; announcement details (2026-11-30).
+10. Later: push notifications (needs a development build, an Apple Developer
    account and FCM credentials; see below).
 
 ## Open questions

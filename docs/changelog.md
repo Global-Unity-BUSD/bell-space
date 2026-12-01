@@ -1,5 +1,39 @@
 # Map Work Summary
 
+## 2026-11-30: security S1, map physics, chat ending and pins, announcement details
+
+* **Security S1** ([security.md](security.md)):
+  * Three database logins: the owner for migrations only, `bellspace_app` for
+    everyday work and `bellspace_auth` for sign-in (migration 009).
+  * Rate limits on sign-in and on messages, questions, reports, uploads and pins.
+  * One open report per person per conversation (migration 010).
+  * A trusted-proxy setting that cannot be fooled by a fake address.
+  * The app keeps its sign-in token in secure storage (`expo-secure-store`) and
+    release builds need an https server.
+  * Encrypted backups (`deploy/backup.sh`).
+* **Map physics:** rubber bands at edges and zoom limits, glides after a flick,
+  springs back, double-tap zoom, Reduce Motion respected.
+  * Phone fix: after a pinch, the last finger lifting was read as a flick, so
+    the map slid right after zooming in and left after zooming out.
+  * Fewer redraws during a glide.
+* **Performance** ([performance.md](performance.md)): Chat and Announcements pause
+  in the background; typing no longer re-renders every chat bubble.
+* **Chats:** "End conversation" for the student or the assigned guide (to staff
+  follow-up), reports for 7 days after resolution, and up to 5 pinned
+  conversations in the app and on the website (migration 011).
+* **Announcements:** Updates is now called Announcements in the app and on the
+  website, in all four languages (the code and API keep `updates`).
+  * Details (migration 012): type, start, end and sign-up dates, grades and a note,
+    up to 4 photos, PDFs and labeled https links. The website editor takes files
+    by drag and drop.
+  * App: cards show the type, dates, sign-up deadline and grades; the full view
+    shows every photo, PDF and link; Newest/Upcoming, section, type and grade
+    filters.
+* **Checks:** app lint, TypeScript and 78 tests; server TypeScript and 43 tests;
+  website TypeScript and build; Docker rebuilt with migrations 011 and 012 and an
+  end-to-end run of ending, reports, pins and links.
+  * Not yet tested on a phone: the map fix.
+
 ## 2026-10-26: Bell Space rename and product pass
 
 * **Diagnosis:** no `.env.local`, so no backend: Chat and Updates were

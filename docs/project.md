@@ -12,7 +12,7 @@ and Q&A are planned parts of the same app.
 
 * The app opens directly to the main app with **Navigation** selected.
   There is no welcome page or sign-in.
-* Bottom tabs: Updates, Navigation, Chat, Q&A, Settings. Updates, Chat and
+* Bottom tabs: Announcements, Navigation, Chat, Q&A, Settings. Announcements, Chat and
   Q&A are clearly labeled preview screens; Settings shows real version and
   map-status information plus labeled preview preferences.
 * Navigation shows the campus map with a floor picker (1–3), zoom in/out
@@ -70,7 +70,7 @@ These are not part of the current stage unless specifically requested:
 * school sign-in (SSO) and production use of Chat (needs school approval)
 * push notifications (`docs/backend-plan.md`, later step)
 
-In progress: a self-hosted server and staff website for Updates and the
+In progress: a self-hosted server and staff website for Announcements and the
 staff-supervised support chat (`docs/backend-plan.md`).
 * teacher directory data
 
