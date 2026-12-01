@@ -11,6 +11,7 @@ import { registerAuth } from './auth.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { describeError } from './errors.ts';
+import { createLimits } from './limits.ts';
 import { registerLive } from './live.ts';
 import { registerAdmin } from './routes/admin.ts';
 import { registerSupport } from './routes/support.ts';
@@ -20,7 +21,10 @@ const CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'u
   + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 export async function buildApp(db: Db, config: Config, options: FastifyServerOptions = {}) {
-  const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 64 * 1024, ...options });
+  // A hop count trusts only that many proxies nearest the server (security audit S1.3).
+  const hops = config.trustProxy;
+  const trustProxy = typeof hops === 'number' ? (_address: string, hop: number) => hop < hops : hops;
+  const app = Fastify({ trustProxy, bodyLimit: 64 * 1024, ...options });
 
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: MAX_PHOTO_BYTES, files: 1, fields: 0 } });
@@ -58,9 +62,11 @@ export async function buildApp(db: Db, config: Config, options: FastifyServerOpt
     reply.status(status).send({ error: message });
   });
 
-  registerAuth(app, db, config);
-  registerUpdates(app, db, config);
-  registerSupport(app, db);
+  // Rate limits (security audit S1.4-5), one set per server.
+  const limits = createLimits();
+  registerAuth(app, db, config, limits);
+  registerUpdates(app, db, config, limits);
+  registerSupport(app, db, limits);
   registerAdmin(app, db);
   registerLive(app, db);
 

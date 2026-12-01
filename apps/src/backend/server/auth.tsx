@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import type { Me } from '../../../../shared/api';
@@ -6,10 +5,10 @@ import { EN, type Translator } from '../../i18n/core.ts';
 import { SERVER_URL } from '../mode';
 import { call, setSession } from './client';
 import { reconnectLive } from './live';
+import { clearToken, loadToken, saveToken } from './tokenStore';
 
-// Sign-in with the Bell Space server. The session token is stored on the
-// phone (like the Supabase pilot's session) and sent as a bearer token.
-const TOKEN_KEY = 'bellspace.server.token';
+// Sign-in with the Bell Space server. The session token is kept in the phone's
+// secure storage (tokenStore.ts) and sent as a bearer token.
 
 type ServerAuth = {
   configured: boolean;
@@ -33,14 +32,14 @@ export function ServerAuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
     setMe(null);
     reconnectLive();
-    await AsyncStorage.removeItem(TOKEN_KEY).catch(() => {});
+    await clearToken();
   }, []);
 
   useEffect(() => {
     if (!SERVER_URL) return;
     let cancelled = false;
     (async () => {
-      const saved = await AsyncStorage.getItem(TOKEN_KEY).catch(() => null);
+      const saved = await loadToken();
       if (!saved) { setLoading(false); return; }
       setSession(saved, () => { forget(); });
       try {
@@ -62,7 +61,7 @@ export function ServerAuthProvider({ children }: { children: ReactNode }) {
       try {
         const r = await call<{ me: Me; token: string }>('POST', '/v1/auth/sign-in', { email: email.trim(), password, client: 'app' });
         setSession(r.token, () => { forget(); });
-        await AsyncStorage.setItem(TOKEN_KEY, r.token).catch(() => {});
+        await saveToken(r.token);
         setMe(r.me);
         reconnectLive();
         return null;

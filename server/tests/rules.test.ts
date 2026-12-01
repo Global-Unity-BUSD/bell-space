@@ -362,6 +362,23 @@ test('updates by section: section staff write only their section, Updates staff 
   await t.fails('max', 'insert into updates (title, section) values ($1, $2)', ['x', 'sports'], /row-level security/);
 });
 
+test('sign-in functions: only the auth role can call them; it can read nothing else', async () => {
+  const t = await setup();
+  // Everyday SQL (app_user), signed in or not, cannot read password hashes or mint sessions.
+  for (const who of [null, 'sam', 'max'] as (Who | null)[]) {
+    await t.fails(who, `select * from auth_lookup('student1@bellspace.test')`, [], /permission denied/);
+    await t.fails(who, `select session_create($1, 'x', 'app', 1)`, [t.ids.sam], /permission denied/);
+  }
+  // The sign-in role can, and nothing more. (These fixtures have no passwords; give Sam one.)
+  await t.db.owner((tx) => tx.query(`insert into account_passwords (account_id, hash) values ($1, 'test-hash')`, [t.ids.sam]));
+  const [found] = await t.db.auth((tx) => tx.query<{ account_id: string }>(`select * from auth_lookup('student1@bellspace.test')`));
+  assert.equal(found!.account_id, t.ids.sam);
+  for (const sql of ['select * from accounts', 'select * from support_requests', 'select * from account_passwords',
+    'select * from sessions', `select * from submit_request('navigation', null, 'x')`]) {
+    await assert.rejects(t.db.auth((tx) => tx.query(sql)), /permission denied/, sql);
+  }
+});
+
 test('sensitive requests stay with staff: no guide ever sees them', async () => {
   const t = await setup();
   const r = await t.ask('sam', 'Something private');

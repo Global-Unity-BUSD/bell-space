@@ -6,6 +6,7 @@ import type { Me, StaffPermission, Topic } from '../../shared/api.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { HttpError } from './errors.ts';
+import type { Limits } from './limits.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -69,22 +70,6 @@ export async function loadMe(db: Db, tokenHash: string): Promise<Me | null> {
   });
 }
 
-/** Too many failed sign-ins for one email from one address: wait 15 minutes. */
-class SignInLimiter {
-  private failures = new Map<string, { count: number; until: number }>();
-  blocked(key: string) {
-    const f = this.failures.get(key);
-    if (f && f.until < Date.now()) this.failures.delete(key);
-    return (this.failures.get(key)?.count ?? 0) >= 10;
-  }
-  fail(key: string) {
-    const f = this.failures.get(key) ?? { count: 0, until: 0 };
-    this.failures.set(key, { count: f.count + 1, until: Date.now() + 15 * 60_000 });
-    if (this.failures.size > 10_000) this.failures.clear();
-  }
-  clear(key: string) { this.failures.delete(key); }
-}
-
 // ---------------------------------------------------------------- request guards
 
 export function need(req: FastifyRequest): Me {
@@ -100,8 +85,7 @@ export function needPermission(req: FastifyRequest, p: StaffPermission): Me {
 
 // ---------------------------------------------------------------- plugin
 
-export function registerAuth(app: FastifyInstance, db: Db, config: Config) {
-  const limiter = new SignInLimiter();
+export function registerAuth(app: FastifyInstance, db: Db, config: Config, limits: Limits) {
   app.decorateRequest('me', null);
   app.decorateRequest('viaCookie', false);
   app.decorateRequest('tokenHash', null);
@@ -136,19 +120,30 @@ export function registerAuth(app: FastifyInstance, db: Db, config: Config) {
     },
   }, async (req, reply: FastifyReply) => {
     const { email, password, client } = req.body as { email: string; password: string; client: 'app' | 'web' };
-    const key = `${req.ip}|${email.trim().toLowerCase()}`;
-    if (limiter.blocked(key)) throw new HttpError(429, 'Too many tries. Wait 15 minutes, then try again.');
-    const [row] = await db.as(null, (tx) =>
+    // Failed sign-ins are limited three ways (src/limits.ts): this address and email, the email from
+    // anywhere (password spraying across addresses), and the address for any email.
+    const address = req.ip;
+    const emailKey = email.trim().toLowerCase();
+    const keys = { ipEmail: `${address}|${emailKey}`, email: emailKey, ip: address };
+    const L = limits.signIn;
+    if (L.ipEmail.over(keys.ipEmail) || L.email.over(keys.email) || L.ip.over(keys.ip)) {
+      req.log.warn({ event: 'sign_in_blocked', ip: address, email: hashToken(emailKey).slice(0, 16) }, 'sign-in rate limit');
+      throw new HttpError(429, 'Too many tries. Wait 15 minutes, then try again.');
+    }
+    // Sign-in functions run as auth_user only (migration 009), never as app_user.
+    const [row] = await db.auth((tx) =>
       tx.query<{ account_id: string; hash: string; disabled: boolean }>('select * from auth_lookup($1)', [email]));
     const ok = await verifyPassword(password, row?.hash ?? await DUMMY_HASH);
     if (!row || !ok || row.disabled) {
-      limiter.fail(key);
+      L.ipEmail.hit(keys.ipEmail); L.email.hit(keys.email); L.ip.hit(keys.ip);
+      // Who failed, without the password or the readable email (a short hash identifies repeats).
+      req.log.warn({ event: 'sign_in_failed', ip: address, email: hashToken(emailKey).slice(0, 16) }, 'sign-in failed');
       throw new HttpError(401, 'That email or password is not right.');
     }
-    limiter.clear(key);
+    L.ipEmail.clear(keys.ipEmail);
     const token = randomBytes(32).toString('base64url');
     const days = config.sessionDays[client];
-    const [{ expires } = { expires: null }] = await db.as(null, (tx) =>
+    const [{ expires } = { expires: null }] = await db.auth((tx) =>
       tx.query<{ expires: Date }>('select session_create($1, $2, $3, $4) as expires', [row.account_id, hashToken(token), client, days]));
     const me = await loadMe(db, hashToken(token));
     if (client === 'web') {

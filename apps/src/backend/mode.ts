@@ -7,7 +7,15 @@
 export type BackendKind = 'server' | 'supabase' | 'none';
 
 const choice = process.env.EXPO_PUBLIC_BACKEND;
-export const SERVER_URL = process.env.EXPO_PUBLIC_SERVER_URL?.trim().replace(/\/+$/, '') || null;
+const configuredUrl = process.env.EXPO_PUBLIC_SERVER_URL?.trim().replace(/\/+$/, '') || null;
+/**
+ * The server address. Release builds accept only https (security audit S1.6): sign-in
+ * tokens and chats must never travel unencrypted. Development (Expo Go on the local
+ * network) may use http.
+ */
+export const SERVER_URL = configuredUrl && (configuredUrl.startsWith('https://') || (__DEV__ && configuredUrl.startsWith('http://')))
+  ? configuredUrl : null;
+if (configuredUrl && !SERVER_URL) console.warn('EXPO_PUBLIC_SERVER_URL must use https in release builds; Chat and Updates are off.');
 const supabaseReady = Boolean(process.env.EXPO_PUBLIC_SUPABASE_URL && process.env.EXPO_PUBLIC_SUPABASE_KEY);
 
 export const BACKEND: BackendKind =

@@ -51,3 +51,4 @@ session-6b2d45b7-5337-4842-8f3d-bb19cd4d918b.md
 server/data/
 deploy/.env
 deploy/backups/
+deploy/.test-password

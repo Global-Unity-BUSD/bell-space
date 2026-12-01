@@ -219,6 +219,60 @@ test('section updates over HTTP: section staff post and edit only their own sect
   assert.deepEqual(feed.map((u) => [u.title, u.section]).sort(), [['Club fair', 'clubs_events'], ['Tryouts moved', 'sports']]);
 });
 
+test('rate limits: flooding the limiter never resets a count; time windows; sign-in spraying; messages', async () => {
+  const { RateLimiter } = await import('../src/limits.ts');
+  const l = new RateLimiter(3, 1000, 10);
+  for (let i = 0; i < 3; i++) assert.equal(l.take('victim', 0), true);
+  assert.equal(l.take('victim', 10), false, 'over the limit');
+  for (let i = 0; i < 100; i++) l.take(`junk-${i}`, 20);
+  assert.equal(l.over('victim', 40), true, 'flooding with new keys does not evict a blocked key');
+  assert.equal(l.take('victim', 2000), true, 'the window passes');
+
+  const t = await setup();
+  // One email from many addresses (password spraying): blocked once the email limit (30/hour) is reached.
+  for (let i = 0; i < 30; i++) {
+    await t.app.inject({ method: 'POST', url: '/v1/auth/sign-in', remoteAddress: `198.51.100.${i}`,
+      payload: { email: EMAIL.omar, password: 'wrong', client: 'app' } });
+  }
+  const sprayed = await t.app.inject({ method: 'POST', url: '/v1/auth/sign-in', remoteAddress: '198.51.100.200',
+    payload: { email: EMAIL.omar, password: PASSWORD, client: 'app' } });
+  assert.equal(sprayed.statusCode, 429);
+
+  // Messages: 30 a minute per account.
+  const id = (await t.call('sam', 'POST', '/v1/support/requests', { topic: 'navigation', question: 'Where?' })).body.request.id as string;
+  await t.call('sofia', 'POST', `/v1/support/requests/${id}/assign`, { guide_id: t.ids.gina });
+  let last = 0;
+  for (let i = 0; i < 31; i++) last = (await t.call('sam', 'POST', `/v1/support/requests/${id}/messages`, { body: `m${i}` })).status;
+  assert.equal(last, 429);
+  assert.equal((await t.call('gina', 'POST', `/v1/support/requests/${id}/messages`, { body: 'hi' })).status, 200, 'per account');
+
+  // Reports: a second open report on the same conversation is refused.
+  assert.equal((await t.call('gina', 'POST', `/v1/support/requests/${id}/report`, { reason: 'Spam' })).status, 200);
+  const again = await t.call('gina', 'POST', `/v1/support/requests/${id}/report`, { reason: 'Spam again' });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /already reported/);
+});
+
+test('trusted proxy: the client address comes from the nearest proxy, never from a spoofed header', async () => {
+  const { parseTrustProxy } = await import('../src/config.ts');
+  assert.equal(parseTrustProxy(undefined), false);
+  assert.equal(parseTrustProxy('true'), 1);
+  assert.equal(parseTrustProxy('2'), 2);
+  assert.equal(parseTrustProxy('10.0.0.5, 10.0.0.6'), '10.0.0.5, 10.0.0.6');
+  assert.throws(() => parseTrustProxy('everyone'));
+  const ipFor = async (trust: string | undefined) => {
+    const t = await testDb();
+    const app = await buildApp(t.db, { ...loadConfig({ TRUST_PROXY: trust }), dataDir: tempDir(), webDir: join(tmpdir(), 'no-web') });
+    app.get('/v1/test-ip', async (req) => ({ ip: req.ip }));
+    // The client wrote 6.6.6.6 itself; the proxy (127.0.0.1) appended the real address 203.0.113.9.
+    const res = await app.inject({ method: 'GET', url: '/v1/test-ip', remoteAddress: '127.0.0.1',
+      headers: { 'x-forwarded-for': '6.6.6.6, 203.0.113.9' } });
+    return res.json().ip as string;
+  };
+  assert.equal(await ipFor('true'), '203.0.113.9', 'one proxy: the address it saw');
+  assert.equal(await ipFor(undefined), '127.0.0.1', 'no proxy trusted: the socket address');
+});
+
 test('support flow over HTTP: submit → assign → chat → decline → reassign → done → follow-up → resolve', async () => {
   const t = await setup();
   const asked = await t.call('sam', 'POST', '/v1/support/requests', { topic: 'navigation', question: 'Where is the library?' });

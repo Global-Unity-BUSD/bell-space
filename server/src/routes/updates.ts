@@ -10,6 +10,7 @@ import { need } from '../auth.ts';
 import type { Config } from '../config.ts';
 import type { Db, Tx } from '../db.ts';
 import { HttpError } from '../errors.ts';
+import type { Limits } from '../limits.ts';
 
 // Matches the check on updates.photo_path in the migration.
 const PHOTO_NAME = /^[a-z0-9-]{8,80}\.(jpg|png|webp|heic)$/;
@@ -80,7 +81,7 @@ const placeholder = (k: string, n: number) => (k === 'translations' ? `$${n}::js
 const withUrl = (u: Omit<Update, 'photo_url'>): Update =>
   ({ ...u, photo_url: u.photo_path ? `/v1/updates/photos/${u.photo_path}` : null });
 
-export function registerUpdates(app: FastifyInstance, db: Db, config: Config) {
+export function registerUpdates(app: FastifyInstance, db: Db, config: Config, limits: Limits) {
   const photoDir = join(config.dataDir, 'photos');
 
   /** Delete a photo file no update uses any more. */
@@ -149,7 +150,7 @@ export function registerUpdates(app: FastifyInstance, db: Db, config: Config) {
 
   // Upload a photo for an update (multipart field "photo"). Returns its name for photo_path.
   app.post('/v1/updates/photos', async (req) => {
-    needEditor(req);
+    limits.action('upload', needEditor(req).id);
     const file = await req.file({ limits: { fileSize: MAX_PHOTO_BYTES, files: 1 } });
     if (!file) throw new HttpError(400, 'Choose a photo first.');
     const bytes = await file.toBuffer();

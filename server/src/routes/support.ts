@@ -4,6 +4,7 @@ import { LIMITS, TOPIC_IDS, type Guide, type Report, type RequestEvent, type Req
 import { need, needPermission } from '../auth.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../errors.ts';
+import type { Limits } from '../limits.ts';
 
 // The support chat (CLEAR 2.0 flow). Every change goes through a checked
 // database function; these routes only translate HTTP to those calls.
@@ -12,7 +13,7 @@ const idParam = { type: 'object', properties: { id: { type: 'string', format: 'u
 const text = (max: number) => ({ type: 'string', minLength: 1, maxLength: max });
 const optionalText = (max: number) => ({ type: ['string', 'null'], maxLength: max });
 
-export function registerSupport(app: FastifyInstance, db: Db) {
+export function registerSupport(app: FastifyInstance, db: Db, limits: Limits) {
   // Everything the signed-in account can see: its own requests, requests
   // assigned to it, and (support staff) the whole queue with reports and guides.
   app.get('/v1/support', async (req) => {
@@ -52,6 +53,7 @@ export function registerSupport(app: FastifyInstance, db: Db) {
     },
   }, async (req) => {
     const me = need(req);
+    limits.action('request', me.id);
     const b = req.body as { topic: string; language?: string | null; question: string };
     const [request] = await db.as(me.id, (tx) =>
       tx.query<SupportRequest>('select * from submit_request($1, $2, $3)', [b.topic === 'clubs' ? 'clubs_events' : b.topic, b.language ?? null, b.question]));
@@ -97,6 +99,7 @@ export function registerSupport(app: FastifyInstance, db: Db) {
     schema: { params: idParam, body: { type: 'object', required: ['body'], additionalProperties: false, properties: { body: text(LIMITS.message) } } },
   }, async (req) => {
     const me = need(req);
+    limits.action('message', me.id);
     const { id } = req.params as { id: string };
     const [message] = await db.as(me.id, (tx) =>
       tx.query<RequestMessage>('select * from send_message($1, $2)', [id, (req.body as { body: string }).body]));
@@ -130,6 +133,7 @@ export function registerSupport(app: FastifyInstance, db: Db) {
     schema: { params: idParam, body: { type: 'object', required: ['reason'], additionalProperties: false, properties: { reason: text(LIMITS.reason) } } },
   }, async (req) => {
     const me = need(req);
+    limits.action('report', me.id);
     const { id } = req.params as { id: string };
     const [{ report_id } = { report_id: null }] = await db.as(me.id, (tx) =>
       tx.query<{ report_id: string }>('select report_request($1, $2) as report_id', [id, (req.body as { reason: string }).reason]));
