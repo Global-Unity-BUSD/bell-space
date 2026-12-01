@@ -1,0 +1,61 @@
+{
+ "parallel": {
+  "chat.endExplain": {
+   "en": "The conversation goes to school staff, who follow up and close it.",
+   "es": "La conversación pasa al personal de la escuela, que le da seguimiento y la cierra.",
+   "ru": "Переписка переходит к сотрудникам школы: они проверят её и закроют.",
+   "hy": "Զրույցն անցնում է դպրոցի աշխատակիցներին, որոնք հետևում և փակում են այն։"
+  },
+  "updates.empty": {
+   "en": "No announcements yet. School news and events will appear here.",
+   "es": "Aún no hay anuncios. Aquí aparecerán los avisos y eventos de la escuela.",
+   "ru": "Объявлений пока нет. Здесь появятся новости и мероприятия школы.",
+   "hy": "Հայտարարություններ դեռ չկան։ Դպրոցի հայտարարություններն ու միջոցառումները կհայտնվեն այստեղ։"
+  },
+  "updates.noUpcoming": {
+   "en": "No upcoming events here. Choose Newest to see every announcement.",
+   "es": "No hay próximos eventos aquí. Elige Recientes para ver todos los anuncios.",
+   "ru": "Здесь нет ближайших мероприятий. Выберите «Новые», чтобы увидеть все объявления.",
+   "hy": "Այստեղ առաջիկա միջոցառումներ չկան։ Ընտրեք «Նորերը»՝ բոլոր հայտարարությունները տեսնելու համար։"
+  },
+  "settings.languageNote": {
+   "en": "Changes the app on this phone. Announcements, room names and chat messages stay as they were written.",
+   "es": "Cambia el idioma de la app en este teléfono. Los anuncios, los nombres de los salones y los mensajes del chat se quedan como se escribieron.",
+   "ru": "Меняет язык приложения на этом телефоне. Объявления, названия кабинетов и сообщения в чате остаются такими, как их написали.",
+   "hy": "Փոխում է հավելվածի լեզուն այս հեռախոսում։ Լուրերը, սենյակների անունները և զրույցի հաղորդագրությունները մնում են այնպես, ինչպես գրվել են։"
+  },
+  "chat.signInIntro": {
+   "en": "Sign in to ask a question. The map, Q&A and Announcements work without signing in.",
+   "es": "Inicia sesión para hacer una pregunta. El mapa, las preguntas y los anuncios funcionan sin iniciar sesión.",
+   "ru": "Войдите, чтобы задать вопрос. Карта, вопросы и объявления работают без входа.",
+   "hy": "Մուտք գործեք՝ հարց տալու համար։ Քարտեզը, հարցերը և լուրերն աշխատում են առանց մուտքի։"
+  },
+  "chat.reportThanks": {
+   "en": "Thanks. School staff will look at this conversation.",
+   "es": "Gracias. El personal de la escuela revisará esta conversación.",
+   "ru": "Спасибо. Сотрудники школы посмотрят эту переписку.",
+   "hy": "Շնորհակալություն։ Դպրոցի աշխատակիցները կդիտեն այս զրույցը։"
+  },
+  "chat.assignedEmpty": {
+   "en": "No requests assigned to you right now. Staff assign them on the website.",
+   "es": "Ahora no tienes solicitudes asignadas. El personal las asigna en el sitio web.",
+   "ru": "Сейчас вам ничего не назначено. Сотрудники назначают запросы на сайте.",
+   "hy": "Այս պահին ձեզ ոչինչ նշանակված չէ։ Աշխատակիցները նշանակում են կայքում։"
+  },
+  "updates.notConnected": {
+   "en": "Live school announcements appear here once Announcements is connected.",
+   "es": "Los anuncios de la escuela aparecerán aquí cuando se conecten.",
+   "ru": "Школьные объявления появятся здесь, когда раздел будет подключён.",
+   "hy": "Դպրոցի լուրերը կհայտնվեն այստեղ, երբ բաժինը միացվի։"
+  }
+ },
+ "english": {
+  "club_fair": "Meet every club at Burbank High in one place. Sign up at the tables or online before the deadline. Robotics, drama, choir, the newspaper and more will show what they do, and club leaders will answer questions about meetings and dues.",
+  "college_visit": "A representative from UCLA will visit the College and Career Center on Thursday at lunch. Seniors who want to attend must sign up by Tuesday.",
+  "volunteer": "Students can earn service hours by helping at the food bank on Saturday from 9 AM to noon. Bring a signed permission form.",
+  "chat_1": "Hi, where is the counseling office?",
+  "chat_2": "It is in Building 1 on the first floor, next to the library.",
+  "chat_3": "I'm new here and I don't know anyone. Is there a club for new students?",
+  "chat_4": "Thanks, I found it!"
+ }
+}

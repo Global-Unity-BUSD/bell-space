@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Pinch to zoom the pages (the app's viewer on Android). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+    <meta name="robots" content="noindex" />
+    <title>PDF</title>
+    <style>
+      html, body { margin: 0; background: #e9ebef; }
+      #pages { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 24px; }
+      canvas { display: block; width: calc(100% - 16px); height: auto; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+    </style>
+  </head>
+  <body>
+    <div id="pages"></div>
+    <script type="module" src="/src/pdfViewer.ts"></script>
+  </body>
+</html>
