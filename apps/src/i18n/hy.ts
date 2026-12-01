@@ -102,6 +102,10 @@ export const hy: Strings = {
     'updates.fewerFilters': 'Քիչ ֆիլտրեր',
     'updates.openFile': 'Բացել {name}',
     'updates.linkTo': '{label}՝ {domain}',
+    'updates.closeFile': 'Փակել',
+    'updates.fileLoading': 'Ֆայլը բացվում է',
+    'updates.fileFailed': 'Այս ֆայլը հնարավոր չեղավ ցույց տալ այստեղ։',
+    'updates.openInBrowser': 'Բացել դիտարկիչում',
 
     'chat.title': 'Զրույց',
     'chat.subtitleGuest': 'Օգնություն խնդրեք դպրոցի աշխատակիցներից և պատրաստված աշակերտ-օգնականներից։',

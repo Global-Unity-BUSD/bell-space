@@ -101,6 +101,10 @@ export const ru: Strings = {
     'updates.fewerFilters': 'Меньше фильтров',
     'updates.openFile': 'Открыть {name}',
     'updates.linkTo': '{label}: {domain}',
+    'updates.closeFile': 'Закрыть',
+    'updates.fileLoading': 'Файл открывается',
+    'updates.fileFailed': 'Не удалось показать этот файл здесь.',
+    'updates.openInBrowser': 'Открыть в браузере',
 
     'chat.title': 'Чат',
     'chat.subtitleGuest': 'Попросите помощи у сотрудников школы и обученных школьных помощников.',

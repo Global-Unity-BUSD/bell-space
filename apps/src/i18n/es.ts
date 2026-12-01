@@ -100,6 +100,10 @@ export const es: Strings = {
     'updates.fewerFilters': 'Menos filtros',
     'updates.openFile': 'Abrir {name}',
     'updates.linkTo': '{label}: {domain}',
+    'updates.closeFile': 'Cerrar',
+    'updates.fileLoading': 'Abriendo el archivo',
+    'updates.fileFailed': 'No se pudo mostrar este archivo aquí.',
+    'updates.openInBrowser': 'Abrir en el navegador',
 
     'chat.title': 'Chat',
     'chat.subtitleGuest': 'Pide ayuda al personal de la escuela y a estudiantes guía capacitados.',

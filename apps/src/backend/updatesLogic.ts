@@ -173,3 +173,19 @@ export function preview(text: string, max = 160): { text: string; more: boolean 
   const space = cut.search(/\s\S*$/);
   return { text: `${(space > max / 2 ? cut.slice(0, space) : t.slice(0, max)).replace(/[\s.,;:!?-]+$/, '')}…`, more: true };
 }
+
+// Links that usually need a sign-in (Google Forms, Docs, Sheets, Drive, Classroom;
+// Microsoft Forms and OneDrive) open in the phone's browser, where the student is
+// already signed in; the app's own browser sheet does not share that sign-in on
+// iPhone. Short links (tinyurl, bit.ly, ...) may lead anywhere, so they go there too.
+// Every other link opens in a browser sheet over the app.
+const SIGN_IN_HOSTS = [
+  'google.com', 'forms.gle', 'goo.gl', 'microsoft.com', 'office.com', 'live.com', 'sharepoint.com', 'onedrive.com',
+  'tinyurl.com', 'bit.ly', 't.co', 'ow.ly', 'rebrand.ly', 'shorturl.at', 'cutt.ly',
+];
+/** Whether a link should open in the phone's browser instead of inside the app. */
+export function opensInBrowser(url: string) {
+  const host = /^https?:\/\/([^/?#:]+)/i.exec(url)?.[1]?.toLowerCase();
+  if (!host) return true;
+  return SIGN_IN_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+}

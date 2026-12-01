@@ -1,4 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
+import * as WebBrowser from 'expo-web-browser';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 
@@ -11,11 +12,12 @@ import { BACKEND } from '../backend/mode';
 import { loadUpdates as loadServerUpdates } from '../backend/server/api';
 import { serverUrl } from '../backend/server/client';
 import { useLive } from '../backend/server/live';
-import { dateBadge, feedFilters, feedKinds, feedOrder, formatDeadline, formatRange, LIMITS, preview, SAMPLE_UPDATE, splitWhen,
-  studentFeed, validateUpdate, type FeedFilter, type FeedSort, type Update, type UpdateDraft } from '../backend/updatesLogic';
+import { dateBadge, feedFilters, feedKinds, feedOrder, formatDeadline, formatRange, LIMITS, opensInBrowser, preview, SAMPLE_UPDATE,
+  splitWhen, studentFeed, validateUpdate, type FeedFilter, type FeedSort, type Update, type UpdateDraft } from '../backend/updatesLogic';
 import { useI18n, type Translator } from '../i18n';
 import { Button, Card, Chip, Field, Notice, Segmented, StatusPill } from '../ui/controls';
 import Icon from '../ui/Icon';
+import PdfViewer, { openPdf, type PdfFile } from '../ui/PdfViewer';
 import { SkeletonCards } from '../ui/Placeholder';
 import { colors, radius, space, type } from '../ui/theme';
 
@@ -58,9 +60,14 @@ function DateBadge({ iso }: { iso: string | null }) {
 const sourceName = (t: Translator['t'], f: FeedFilter) =>
   (f === 'all' ? t('updates.all') : f === 'school' ? t('updates.schoolWide') : t(`topic.${f}`));
 
-// Links open in the browser. Announcement links are https only (checked by the server);
-// addresses typed in the text may be http or https.
-const openLink = (url: string) => { Linking.openURL(url).catch(() => {}); };
+// Announcement links are https only (checked by the server); addresses typed in the text
+// may be http or https. Links that need a sign-in (Google Forms, Docs, ...) open in the
+// phone's browser, where the student is signed in; the rest in a browser sheet over the app.
+const openLink = (url: string) => {
+  const outside = () => { Linking.openURL(url).catch(() => {}); };
+  if (opensInBrowser(url)) outside();
+  else WebBrowser.openBrowserAsync(url).catch(outside);
+};
 
 /** Text with its web addresses tappable. */
 function LinkedText({ text }: { text: string }) {
@@ -76,9 +83,10 @@ function LinkedText({ text }: { text: string }) {
 // `onOpen`: a feed card (short text; the title and "Read more" open the whole announcement).
 // Without it the card shows everything: the full text with tappable links, every photo, the
 // PDFs and the links. `serverUrl` turns the server's relative file addresses into full ones.
-function UpdateCard({ update, photo, editor, onEdit, onOpen, fileUrl }: {
+// `onFile`: show a PDF inside the app (server announcements).
+function UpdateCard({ update, photo, editor, onEdit, onOpen, fileUrl, onFile }: {
   update: Update; photo?: ImageSourcePropType; editor: boolean; onEdit: () => void; onOpen?: () => void;
-  fileUrl?: (path: string) => string;
+  fileUrl?: (path: string) => string; onFile?: (file: PdfFile) => void;
 }) {
   const { t, locale } = useI18n();
   const when = formatRange(update.starts_at, update.ends_at, locale);
@@ -149,7 +157,8 @@ function UpdateCard({ update, photo, editor, onEdit, onOpen, fileUrl }: {
             ))}
             {(update.files ?? []).map((f) => (
               <Button key={f.path} label={t('updates.openFile', { name: f.name })} kind="secondary" icon="area"
-                onPress={() => openLink(fileUrl && f.url ? fileUrl(f.url) : f.url ?? '')} />
+                onPress={() => (onFile && f.url ? onFile({ name: f.name, path: f.url })
+                  : openLink(fileUrl && f.url ? fileUrl(f.url) : f.url ?? ''))} />
             ))}
             {/* Each link says where it goes before it opens. */}
             {(update.links ?? []).map((l) => (
@@ -305,6 +314,8 @@ function ServerUpdates({ active }: { active: boolean }) {
   const [moreFilters, setMoreFilters] = useState(false);
   // The announcement shown in full (its title or "Read more" was tapped).
   const [openId, setOpenId] = useState<string | null>(null);
+  // The PDF shown inside the app.
+  const [pdf, setPdf] = useState<PdfFile | null>(null);
   const refresh = useCallback(() => {
     loadServerUpdates().then((l) => { setList(l); setError(null); }).catch((e) => setError(errorText(e)));
   }, []);
@@ -341,9 +352,11 @@ function ServerUpdates({ active }: { active: boolean }) {
             </Pressable>
             <Text style={styles.backText} onPress={() => setOpenId(null)}>{t('updates.title')}</Text>
           </View>
-          <UpdateCard update={inLang(open)} editor={false} onEdit={() => {}} photo={photoOf(open)} fileUrl={serverUrl} />
+          <UpdateCard update={inLang(open)} editor={false} onEdit={() => {}} photo={photoOf(open)} fileUrl={serverUrl}
+            onFile={(f) => openPdf(f, setPdf)} />
         </ScrollView>
       )}
+      <PdfViewer file={pdf} onClose={() => setPdf(null)} />
       {/* The feed stays mounted under the full view, so going back keeps its scroll position. */}
       <ScrollView style={[styles.screen, open && styles.hidden]} contentContainerStyle={styles.content}>
         <View style={styles.header}>

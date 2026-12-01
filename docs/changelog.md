@@ -1,5 +1,17 @@
 # Map Work Summary
 
+## 2026-12-01: PDFs and links inside the app
+
+* Announcement PDFs open inside the app with a Close button (`apps/src/ui/PdfViewer.tsx`,
+  `react-native-webview`). iPhone shows them itself; Android uses a small pdf.js page
+  served by the Bell Space server (`web/pdf-viewer.html`, pdfjs-dist 6.5.438), so
+  nothing loads from other sites and no sign-in is needed.
+* Links open in a browser sheet over the app (`expo-web-browser`). Links that usually
+  need a sign-in (Google Forms, Docs, Drive, Classroom, Microsoft, short links) open in
+  the phone's browser instead (`opensInBrowser`).
+* Checks: app lint, TypeScript and 79 tests; website TypeScript and build; the viewer
+  page drew a real flyer in the browser. Not yet tried on a phone.
+
 ## 2026-11-30: security S1, map physics, chat ending and pins, announcement details
 
 * **Security S1** ([security.md](security.md)):

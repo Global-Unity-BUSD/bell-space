@@ -86,7 +86,8 @@ files on each request, so a rebuild needs no server restart. With Docker,
 | File | What it is |
 | --- | --- |
 | `index.html` | The page Vite builds from |
-| `vite.config.ts` | Development port and the `/v1` proxy |
+| `vite.config.ts` | Development port, the `/v1` proxy, and the two pages it builds |
+| `pdf-viewer.html`, `src/pdfViewer.ts` | Not for staff: the app's PDF viewer on Android (pdf.js, at `/pdf-viewer.html?file=/v1/updates/files/<name>.pdf`). It shows announcement files only, and its fonts and image decoders are copied into `dist/pdfjs/` at build |
 | `src/main.tsx` | Starts React |
 | `src/App.tsx` | Sign-in, the sidebar, the page list (`PAGES`) and the theme choice |
 | `src/api.ts` | API calls with the cookie and `X-Bell-Client`, live hints (`useLive`), date formatting |

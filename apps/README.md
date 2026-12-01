@@ -116,6 +116,12 @@ npx tsc --noEmit
 * **Sign-in token**: kept in the phone's secure storage (`expo-secure-store`:
   iOS Keychain, Android Keystore) by `src/backend/server/tokenStore.ts`. The
   web preview has no secure storage and uses AsyncStorage.
+* **PDFs and links**: an announcement's PDFs open inside the app
+  (`src/ui/PdfViewer.tsx`, `react-native-webview`): iPhone shows them itself;
+  Android loads the server's pdf.js page (`web/pdf-viewer.html`). Links open in a
+  browser sheet over the app (`expo-web-browser`), except links that usually need a
+  sign-in (Google Forms, Docs, Drive, Classroom, Microsoft, short links), which
+  open in the phone's browser (`opensInBrowser` in `src/backend/updatesLogic.ts`).
 * **Shared types**: API shapes and labels come from
   [../shared/api.ts](../shared/README.md), imported by relative path.
 * **Dependencies**: add them with `npx expo install <package>` so the version

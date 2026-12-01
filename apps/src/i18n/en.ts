@@ -103,6 +103,10 @@ const ui = {
   'updates.fewerFilters': 'Fewer filters',
   'updates.openFile': 'Open {name}',
   'updates.linkTo': '{label}: {domain}',
+  'updates.closeFile': 'Close',
+  'updates.fileLoading': 'Opening the file',
+  'updates.fileFailed': 'This file could not be shown here.',
+  'updates.openInBrowser': 'Open in the browser',
 
   // Chat
   'chat.title': 'Chat',

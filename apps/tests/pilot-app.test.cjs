@@ -207,3 +207,18 @@ test('announcement details: Upcoming keeps sign-ups and periods until they pass;
   const endOfDay = new Date(2026, 11, 19, 23, 59).toISOString();
   assert.equal(updates.formatDeadline(endOfDay, 'en-US'), 'Sat, Dec 19', 'the end of a day shows the day only');
 });
+
+test('links that need a sign-in open in the phone browser; others inside the app', () => {
+  const { opensInBrowser } = updates;
+  // Google and Microsoft sign-in services, and short links that may lead to them.
+  for (const url of [
+    'https://docs.google.com/forms/d/e/abc/viewform', 'https://forms.gle/abc', 'https://drive.google.com/file/d/x/view',
+    'https://classroom.google.com/c/x', 'https://forms.office.com/r/abc', 'https://tinyurl.com/BUSD-Scholarships-2027',
+    'https://bit.ly/x', 'not a link',
+  ]) assert.equal(opensInBrowser(url), true, url);
+  // Public pages stay in the app's browser sheet; look-alike names are not Google.
+  for (const url of [
+    'https://www.eventbrite.com/e/123', 'https://cte.burbankusd.org/dual-enrollment', 'https://www.impactinternships.org/',
+    'https://haganscholarships.org/application', 'https://notgoogle.com/x', 'https://google.com.example.org/x',
+  ]) assert.equal(opensInBrowser(url), false, url);
+});
