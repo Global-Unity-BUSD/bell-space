@@ -3,14 +3,15 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { ActivityIndicator, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G } from 'react-native-svg';
-import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withDecay,
+  withDelay, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { DETAIL_THRESHOLDS, type DetailLevel, type DetailThresholds } from './detailPolicy';
 import type { LabelSpec } from './labelPlan';
 import MapLabels from './MapLabels';
-import { boundPan, cameraMatrix, clamp, fitMap, moveCamera, touchFrame, MAX_ZOOM, MIN_ZOOM,
-  type TouchFrame } from './mapMath';
+import { boundPan, cameraMatrix, clamp, elasticMove, fitMap, grabCamera, isDoubleTap, nextVelocity, pinchGlide,
+  releaseVelocity, touchFrame, zoomAbout, FLING_HOLD_MS, MAX_ZOOM, MIN_ZOOM, type ElasticCamera, type TouchFrame } from './mapMath';
 import LiveMarker from './LiveMarker';
 import SelectionPin from './SelectionPin';
 import { mapColors } from '../ui/theme';
@@ -31,7 +32,13 @@ const now = () => {
   'worklet';
   return Date.now();
 };
-const ANIMATION_MS = 260;
+// Camera moves of their own (buttons, reset, focus, springing back into bounds) use a
+// spring without overshoot, so they feel like the map under the finger.
+const SPRING = { duration: 420, dampingRatio: 1 } as const;
+// How quickly a glide slows (per millisecond; 0.998 is a long iOS-style glide).
+const GLIDE_DECELERATION = 0.997;
+// A two-finger tap that changes the zoom less than this is a tap, not a pinch.
+const TAP_ZOOM_SLOP = 0.03;
 
 export type MapControls = { zoomIn: () => void; zoomOut: () => void; reset: () => void };
 export type MapView = {
@@ -103,13 +110,14 @@ export function centreOn(p: { x: number; y: number }, zoom: number, fitScale: nu
 /**
  * Whether the drawn layer must be redrawn for a settled camera. A pure pan
  * that stays inside the overscan keeps the layer sharp (it is only moved), so
- * it is not redrawn; any zoom change is.
+ * it is not redrawn; any zoom change is. `share`: how much of the margin a pan may use
+ * first (a glide uses nearly all of it, so it redraws only just before an empty edge shows).
  */
 export function needsRedraw(zoom: number, x: number, y: number, settledZoom: number, settledX: number,
-  settledY: number, width: number, height: number) {
+  settledY: number, width: number, height: number, share = 0.75) {
   'worklet';
   if (Math.abs(zoom - settledZoom) > 1e-4 * settledZoom) return true;
-  return Math.abs(x - settledX) > width * OVERSCAN * 0.75 || Math.abs(y - settledY) > height * OVERSCAN * 0.75;
+  return Math.abs(x - settledX) > width * OVERSCAN * share || Math.abs(y - settledY) > height * OVERSCAN * share;
 }
 
 function MapViewport({ width, height, floor, view = DEFAULT_VIEW, selected = null, focus = null, overlay,
@@ -129,6 +137,12 @@ function MapViewport({ width, height, floor, view = DEFAULT_VIEW, selected = nul
   const x = useSharedValue(start.x);
   const y = useSharedValue(start.y);
   const previous = useSharedValue<TouchFrame | null>(null);
+  // The touch's elastic camera (see mapMath "physics") and its recent speed.
+  const grab = useSharedValue<ElasticCamera>({ rawZoom: start.zoom, rawX: start.x, rawY: start.y, ...start });
+  // pinched: this touch used two fingers at some point. On a phone the fingers of a pinch
+  // lift one at a time, and the last one still moving must not fling the map sideways.
+  const motion = useSharedValue({ vx: 0, vy: 0, vz: 0, time: 0, fingers: 0, focalX: 0, focalY: 0, pinched: false, pinchTime: 0 });
+  const reduceMotion = useReducedMotion();
 
   // The vector map is redrawn only for a settled camera. While a gesture or
   // animation runs, the drawn layer is moved and scaled on the GPU from the
@@ -137,24 +151,128 @@ function MapViewport({ width, height, floor, view = DEFAULT_VIEW, selected = nul
   const settledZoom = useSharedValue(start.zoom);
   const settledX = useSharedValue(start.x);
   const settledY = useSharedValue(start.y);
+  // A redraw asked for during a glide, until it lands.
+  const redrawAsked = useSharedValue(false);
   useLayoutEffect(() => {
     settledZoom.value = settled.zoom;
     settledX.value = settled.x;
     settledY.value = settled.y;
-  }, [settled, settledZoom, settledX, settledY]);
+    redrawAsked.value = false;
+  }, [settled, settledZoom, settledX, settledY, redrawAsked]);
   const commitSettled = useCallback((z: number, sx: number, sy: number) => {
     setSettled((prev) => (prev.zoom === z && prev.x === sx && prev.y === sy ? prev : { zoom: z, x: sx, y: sy }));
   }, []);
   // The redraw is scheduled on the UI thread after a short delay; a new touch
   // cancels it (see onTouchesDown), so quick successive gestures redraw once.
   const settleTick = useSharedValue(0);
+  // Each camera move of its own (glide, spring) has a number; only the latest one,
+  // when all its parts have finished, redraws the map. A new touch starts a new number.
+  const moveId = useSharedValue(0);
+  const moveParts = useSharedValue(0);
+  const gliding = useSharedValue(false);
   // Tap → map point, using the live camera.
   const handleTap = useCallback((sx: number, sy: number) => {
     const s = fitScale * zoom.value;
     onMapTap?.({ x: size.width / 2 + (sx - width / 2 - x.value) / s, y: size.height / 2 + (sy - height / 2 - y.value) / s });
   }, [onMapTap, fitScale, size.width, size.height, width, height, zoom, x, y]);
-  const tap = useSharedValue({ x: 0, y: 0, time: 0, moved: false, fingers: 0 });
+  const tap = useSharedValue({ x: 0, y: 0, time: 0, moved: false, fingers: 0, zoom: 1 });
+  const lastTap = useSharedValue({ x: 0, y: 0, time: 0 });
+  // What the release does after a tap: 1 = zoom in (double tap), -1 = zoom out (two-finger tap).
+  const tapZoom = useSharedValue({ dir: 0, x: 0, y: 0 });
   const wantsTaps = Boolean(onMapTap);
+
+  // The map redraws once the camera has settled: after a short delay that a new touch
+  // cancels, so quick successive gestures redraw once.
+  const settleSoon = useCallback((z: number, sx: number, sy: number) => {
+    'worklet';
+    if (!needsRedraw(z, sx, sy, settledZoom.value, settledX.value, settledY.value, width, height)) return;
+    settleTick.set(withDelay(SETTLE_DELAY_MS, withTiming(settleTick.value + 1, { duration: 0 }, (finished) => {
+      if (finished) scheduleOnRN(commitSettled, z, sx, sy);
+    })));
+  }, [settledZoom, settledX, settledY, width, height, settleTick, commitSettled]);
+
+  // Start a camera move made of `parts` animations; each one's end calls partDone.
+  const beginMove = useCallback((parts: number) => {
+    'worklet';
+    moveId.set(moveId.value + 1);
+    moveParts.set(parts);
+    return moveId.value;
+  }, [moveId, moveParts]);
+  const partDone = useCallback((id: number, finished: boolean | undefined) => {
+    'worklet';
+    if (!finished || id !== moveId.value) return;
+    moveParts.set(moveParts.value - 1);
+    if (moveParts.value > 0) return;
+    gliding.set(false);
+    settleSoon(zoom.value, x.value, y.value);
+  }, [moveId, moveParts, gliding, settleSoon, zoom, x, y]);
+
+  // Spring the camera to a target (kept within the limits and bounds).
+  const springTo = useCallback((targetZoom: number, targetX: number, targetY: number) => {
+    'worklet';
+    const nextZoom = clamp(targetZoom, limits.min, limits.max);
+    const nx = boundPan(targetX, fitted.width, width, nextZoom);
+    const ny = boundPan(targetY, fitted.height, height, nextZoom);
+    const id = beginMove(3);
+    rotation.set(0);
+    zoom.set(withSpring(nextZoom, SPRING, (f) => partDone(id, f)));
+    x.set(withSpring(nx, SPRING, (f) => partDone(id, f)));
+    y.set(withSpring(ny, SPRING, (f) => partDone(id, f)));
+  }, [limits, fitted.width, fitted.height, width, height, beginMove, partDone, rotation, zoom, x, y]);
+
+  // When the fingers lift: a tap zoom, a pinch settling (with a little zoom momentum),
+  // or a glide that slows down and eases back from an edge.
+  const release = useCallback(() => {
+    'worklet';
+    const z = zoom.value; const cx = x.value; const cy = y.value;
+    const m = motion.value;
+    const since = now() - m.time;
+    const t = tapZoom.value;
+    if (t.dir !== 0) {
+      tapZoom.set({ dir: 0, x: 0, y: 0 });
+      const end = zoomAbout({ zoom: z, x: cx, y: cy }, t, t.dir > 0 ? ZOOM_STEP : 1 / ZOOM_STEP,
+        fitted.width, fitted.height, width, height, limits);
+      springTo(end.zoom, end.x, end.y);
+      return;
+    }
+    if (m.pinched || z < limits.min || z > limits.max) {
+      // A pinch settles into bounds, with a little zoom momentum only if it ends with both fingers moving.
+      const glide = reduceMotion || now() - m.pinchTime > FLING_HOLD_MS ? 1 : pinchGlide(m.vz);
+      const end = zoomAbout({ zoom: z, x: cx, y: cy }, { x: m.focalX, y: m.focalY }, glide,
+        fitted.width, fitted.height, width, height, limits);
+      if (Math.abs(end.zoom - z) > 1e-4 || Math.abs(end.x - cx) > 0.5 || Math.abs(end.y - cy) > 0.5) {
+        springTo(end.zoom, end.x, end.y);
+      } else settleSoon(z, cx, cy);
+      return;
+    }
+    const vx = reduceMotion ? 0 : releaseVelocity(m.vx, since);
+    const vy = reduceMotion ? 0 : releaseVelocity(m.vy, since);
+    const limX = Math.max(0, (fitted.width * z - width) / 2);
+    const limY = Math.max(0, (fitted.height * z - height) / 2);
+    const inside = Math.abs(cx) <= limX && Math.abs(cy) <= limY;
+    if (vx === 0 && vy === 0 && inside) { settleSoon(z, cx, cy); return; }
+    const id = beginMove(2);
+    gliding.set(true);
+    // Past an edge: spring back to it (carrying the finger's speed). Inside: glide on,
+    // easing out softly if the glide reaches an edge.
+    const settle = (value: number, limit: number, velocity: number) => (Math.abs(value) > limit
+      ? withSpring(clamp(value, -limit, limit), { ...SPRING, velocity }, (f) => partDone(id, f))
+      : withDecay({ velocity, deceleration: GLIDE_DECELERATION, clamp: [-limit, limit], rubberBandEffect: true },
+        (f) => partDone(id, f)));
+    x.set(settle(cx, limX, vx));
+    y.set(settle(cy, limY, vy));
+  }, [zoom, x, y, motion, tapZoom, fitted.width, fitted.height, width, height, limits, springTo, reduceMotion,
+    settleSoon, beginMove, gliding, partDone]);
+
+  // A long glide can travel past the extra drawn margin: then (only then) redraw on the
+  // way so no empty edge shows. Pans inside the margin never redraw.
+  useAnimatedReaction(() => gliding.value && !redrawAsked.value
+    && needsRedraw(zoom.value, x.value, y.value, settledZoom.value, settledX.value, settledY.value, width, height, 0.95),
+  (far) => {
+    if (!far) return;
+    redrawAsked.set(true);
+    scheduleOnRN(commitSettled, zoom.value, x.value, y.value);
+  }, [width, height]);
 
   // A single UI-thread pointer stream prevents independent pinch/pan
   // handlers from overwriting each other's focal translation. The attached
@@ -167,11 +285,20 @@ function MapViewport({ width, height, floor, view = DEFAULT_VIEW, selected = nul
       cancelAnimation(x);
       cancelAnimation(y);
       cancelAnimation(settleTick);
+      moveId.set(moveId.value + 1);
+      gliding.set(false);
       const first = !previous.value;
       previous.set(touchFrame(event.allTouches, width, height));
+      // Catch the map where it is, even mid-glide or past an edge, without a jump.
+      grab.set(grabCamera(zoom.value, x.value, y.value, fitted.width, fitted.height, width, height, limits));
+      const t = now();
+      const fingers = event.allTouches.length;
+      motion.set({ ...motion.value, vx: 0, vy: 0, vz: 0, time: t, fingers,
+        pinched: (!first && motion.value.pinched) || fingers >= 2 });
       const touch = event.allTouches[0];
-      if (first && touch) tap.set({ x: touch.x, y: touch.y, time: now(), moved: false, fingers: event.allTouches.length });
-      else tap.set({ ...tap.value, fingers: Math.max(tap.value.fingers, event.allTouches.length) });
+      if (first && touch) {
+        tap.set({ x: touch.x, y: touch.y, time: t, moved: false, fingers: event.allTouches.length, zoom: zoom.value });
+      } else tap.set({ ...tap.value, fingers: Math.max(tap.value.fingers, event.allTouches.length) });
       manager.activate();
     })
     .onTouchesMove((event) => {
@@ -182,28 +309,56 @@ function MapViewport({ width, height, floor, view = DEFAULT_VIEW, selected = nul
         cancelAnimation(zoom);
         cancelAnimation(x);
         cancelAnimation(y);
+        grab.set(grabCamera(zoom.value, x.value, y.value, fitted.width, fitted.height, width, height, limits));
       }
       const touch = event.allTouches[0];
       if (touch && !tap.value.moved && Math.hypot(touch.x - tap.value.x, touch.y - tap.value.y) > TAP_SLOP) {
         tap.set({ ...tap.value, moved: true });
       }
-      const next = moveCamera(
-        { zoom: zoom.value, rotation: rotation.value, x: x.value, y: y.value },
-        previous.value, current, fitted.width, fitted.height, width, height, ROTATION_ENABLED, limits,
-      );
+      const next = elasticMove(grab.value, previous.value, current, fitted.width, fitted.height, width, height, limits);
+      const m = motion.value;
+      const t = now();
+      const dt = t - m.time;
+      const two = current.count === 2;
+      // A change in the number of fingers starts the speed afresh.
+      const same = m.fingers === current.count;
+      motion.set({
+        vx: nextVelocity(same ? m.vx : 0, next.x - x.value, dt),
+        vy: nextVelocity(same ? m.vy : 0, next.y - y.value, dt),
+        vz: nextVelocity(same ? m.vz : 0, Math.log(next.zoom / zoom.value), dt),
+        time: dt > 0 ? t : m.time, fingers: current.count,
+        // The pinch's focal point and time stay those of its last two-finger frame.
+        focalX: two ? current.x : m.focalX, focalY: two ? current.y : m.focalY,
+        pinched: m.pinched || two, pinchTime: two ? t : m.pinchTime,
+      });
+      grab.set(next);
       zoom.set(next.zoom);
-      rotation.set(next.rotation);
       x.set(next.x);
       y.set(next.y);
       previous.set(current);
     })
     .onTouchesUp((event, manager) => {
       previous.set(touchFrame(event.allTouches, width, height, event.changedTouches));
-      if (!previous.value) {
-        const t = tap.value;
-        if (wantsTaps && !t.moved && t.fingers === 1 && now() - t.time < TAP_MS) scheduleOnRN(handleTap, t.x, t.y);
-        manager.end();
+      if (previous.value) {
+        // One finger of two lifted: carry on from where the map is, with the speed started afresh.
+        grab.set(grabCamera(zoom.value, x.value, y.value, fitted.width, fitted.height, width, height, limits));
+        motion.set({ ...motion.value, vx: 0, vy: 0, fingers: previous.value.count });
+        return;
       }
+      const t = tap.value;
+      const time = now();
+      const still = !t.moved && Math.abs(zoom.value / t.zoom - 1) < TAP_ZOOM_SLOP && time - t.time < TAP_MS;
+      if (still && t.fingers === 1) {
+        // Choosing a start point by tapping keeps single taps exact: no double-tap zoom then.
+        if (wantsTaps) scheduleOnRN(handleTap, t.x, t.y);
+        else if (isDoubleTap(lastTap.value, t.x, t.y, time)) {
+          tapZoom.set({ dir: 1, x: t.x - width / 2, y: t.y - height / 2 });
+          lastTap.set({ x: 0, y: 0, time: 0 });
+        } else lastTap.set({ x: t.x, y: t.y, time });
+      } else if (still && t.fingers === 2) {
+        tapZoom.set({ dir: -1, x: 0, y: 0 });
+      }
+      manager.end();
     })
     .onTouchesCancelled((_event, manager) => {
       previous.set(null);
@@ -211,15 +366,10 @@ function MapViewport({ width, height, floor, view = DEFAULT_VIEW, selected = nul
     })
     .onFinalize(() => {
       previous.set(null);
-      const z = zoom.value; const sx = x.value; const sy = y.value;
-      if (needsRedraw(z, sx, sy, settledZoom.value, settledX.value, settledY.value, width, height)) {
-        settleTick.set(withDelay(SETTLE_DELAY_MS, withTiming(settleTick.value + 1, { duration: 0 }, (finished) => {
-          if (finished) scheduleOnRN(commitSettled, z, sx, sy);
-        })));
-      }
+      release();
     }),
-  [width, height, fitted.width, fitted.height, limits, previous, zoom, rotation, x, y, commitSettled, settleTick, tap,
-    wantsTaps, handleTap, settledZoom, settledX, settledY]);
+  [width, height, fitted.width, fitted.height, limits, previous, zoom, rotation, x, y, settleTick, tap, wantsTaps,
+    handleTap, grab, motion, moveId, gliding, lastTap, tapZoom, release]);
 
   const layerStyle = useAnimatedStyle(() => {
     const k = zoom.value / settledZoom.value;
@@ -237,17 +387,7 @@ function MapViewport({ width, height, floor, view = DEFAULT_VIEW, selected = nul
     scheduleOnUI(() => {
       'worklet';
       previous.set(null);
-      const nextZoom = clamp(targetZoom, limits.min, limits.max);
-      const nx = boundPan(targetX, fitted.width, width, nextZoom);
-      const ny = boundPan(targetY, fitted.height, height, nextZoom);
-      rotation.set(0);
-      x.set(withTiming(nx, { duration: ANIMATION_MS }));
-      y.set(withTiming(ny, { duration: ANIMATION_MS }));
-      zoom.set(withTiming(nextZoom, { duration: ANIMATION_MS }, (finished) => {
-        if (finished && needsRedraw(nextZoom, nx, ny, settledZoom.value, settledX.value, settledY.value, width, height)) {
-          scheduleOnRN(commitSettled, nextZoom, nx, ny);
-        }
-      }));
+      springTo(targetZoom, targetX, targetY);
     });
   };
   // Zoom about the viewport centre: the centred map point stays centred.

@@ -10,8 +10,18 @@ Rendering (`InteractiveMap.tsx`):
 * **Geometry** is an SVG drawn for the *settled* camera, 40% larger than the
   screen on each side. During a gesture or animation, the drawn layer is
   translated and scaled on the GPU from the settled camera to the live one.
-  When the fingers lift or the animation ends, it redraws sharply
-  (`non-scaling-stroke` lines, detail level from the settled zoom).
+  When the camera comes to rest (after any glide or spring), it redraws sharply
+  (`non-scaling-stroke` lines, detail level from the settled zoom). A long glide
+  that would leave the extra margin redraws once on the way.
+* **Physics** (the "physics" functions in `mapMath.ts`, all UI-thread arithmetic):
+  * Past an edge or a zoom limit the map gives with growing resistance (rubber
+    band) and springs back on release.
+  * A quick drag glides on and slows down (`withDecay`); resting the finger
+    before lifting stops the map. A quick pinch zooms on a little (at most 1.35×).
+  * Double tap zooms in on the tapped point; two-finger tap zooms out. Not while
+    choosing a start point by tapping, so those taps stay exact.
+  * Zoom buttons, reset and focusing a place use the same spring (no overshoot).
+  * With the phone's Reduce Motion setting on, there is no glide and springs jump.
 * **Labels** (`MapLabels.tsx`, `labelPlan.ts`) are native text views:
   * The plan is computed once per floor and viewport. Each label appears at
     the zoom where it fits its room and no longer overlaps a more important

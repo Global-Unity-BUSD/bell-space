@@ -283,6 +283,9 @@ function componentHarness() {
   const changed = new Set();
   const sharedValues = new Set();
   const cancelled = [];
+  const decays = [];
+  // The component's clock (Date.now), so tests can time touches.
+  const clock = { now: 1000 };
   let dependencies;
   const shared = (initial) => {
     let value = initial;
@@ -343,7 +346,11 @@ function componentHarness() {
     useSharedValue: shared,
     cancelAnimation: (value) => { cancelled.push(value); },
     withTiming: (target) => target,
+    withSpring: (target) => target,
+    // A glide is recorded; the value stays where it is (tests check the glide's settings).
+    withDecay: (config) => { decays.push(config); return Number.NaN; },
     withDelay: (_delay, value) => value,
+    useReducedMotion: () => false,
     useAnimatedReaction: (prepare, reactToValue) => {
       let previous = null;
       subscribe(() => {
@@ -394,7 +401,7 @@ function componentHarness() {
       presets: ['babel-preset-expo'],
       caller: { name: 'metro', platform: 'ios', supportsStaticESM: false },
     });
-    const context = { exports: {}, global: { Error }, require: (id) => {
+    const context = { exports: {}, global: { Error }, Date: { now: () => clock.now }, require: (id) => {
       if (id.startsWith('@babel/runtime/helpers/')) return require(id);
       assert.ok(id in modules, `unexpected runtime import: ${id}`);
       return modules[id];
@@ -402,7 +409,7 @@ function componentHarness() {
     runInNewContext(code + (exposeViewport ? '\nexports.MapViewport = MapViewport;' : ''), context);
     return context.exports;
   };
-  return { shared, hooks, changed, flush, cancelled, gesture, load };
+  return { shared, hooks, changed, flush, cancelled, decays, clock, gesture, load };
 }
 
 test('real gesture callbacks rebase finger transitions, cancel, reset, and resume cleanly', () => {
@@ -971,6 +978,216 @@ test('a quick single-finger tap reports the map point under it', () => {
   callbacks.onTouchesMove({ allTouches: moved, changedTouches: moved });
   callbacks.onTouchesUp({ allTouches: moved, changedTouches: moved }, manager);
   assert.equal(taps.length, 1);
+});
+
+// ------------------------------------------------------------ map physics
+const physics = require('../src/map/mapMath.ts');
+
+test('rubber bands give less and less past an edge and can be undone exactly', () => {
+  const { rubberBand, rubberBandInverse, elasticPan, unelasticPan, elasticZoom, unelasticZoom } = physics;
+  assert.equal(rubberBand(0, 400), 0);
+  assert.equal(rubberBand(-5, 400), 0);
+  let last = 0;
+  for (const over of [10, 50, 200, 1000, 1e6]) {
+    const shown = rubberBand(over, 400);
+    assert.ok(shown > last && shown < over && shown < 400, `pull ${over} shows ${shown}`);
+    // (The inverse is capped near the band's end, far beyond any real pull.)
+    if (over <= 1000) near(rubberBandInverse(shown, 400), over, `inverse of ${over}`, over * 1e-6);
+    last = shown;
+  }
+  // Inside the bounds the map follows the finger exactly.
+  const mapSize = 600; const viewport = 400; const zoom = 2; // limit (1200 - 400) / 2 = 400
+  for (const raw of [-400, -120, 0, 250, 400]) assert.equal(elasticPan(raw, mapSize, viewport, zoom), raw);
+  for (const raw of [-900, -450, 410, 700, 5000]) {
+    const shown = elasticPan(raw, mapSize, viewport, zoom);
+    assert.ok(Math.abs(shown) > 400 && Math.abs(shown) < Math.abs(raw) && Math.abs(shown) < 800, `${raw} → ${shown}`);
+    assert.equal(Math.sign(shown), Math.sign(raw));
+    near(unelasticPan(shown, mapSize, viewport, zoom), raw, `pan ${raw}`, 1e-6 * Math.abs(raw));
+  }
+  // Past a zoom limit the map gives at most about 25%.
+  for (const raw of [1, 3, 8]) assert.equal(elasticZoom(raw, 1, 8), raw);
+  for (const raw of [8.5, 12, 40, 1e4]) {
+    const shown = elasticZoom(raw, 1, 8);
+    assert.ok(shown > 8 && shown < Math.min(raw, 8 * Math.exp(0.22)), `zoom ${raw} → ${shown}`);
+    near(unelasticZoom(shown, 1, 8), raw, `zoom ${raw}`, raw * 1e-6);
+  }
+  for (const raw of [0.9, 0.5, 0.01]) {
+    const shown = elasticZoom(raw, 1, 8);
+    assert.ok(shown < 1 && shown > Math.max(raw, Math.exp(-0.22)), `zoom ${raw} → ${shown}`);
+  }
+});
+
+test('dragging and pinching past the limits resist, and the touched point stays under the fingers', () => {
+  const { elasticMove, grabCamera } = physics;
+  const width = 390; const height = 650; const limits = { min: 1, max: 8 };
+  const fitted = fitMap(width, height, 201, 258);
+  // Zoomed in, within bounds: a drag moves the map exactly with the finger.
+  let camera = grabCamera(3, 0, 0, fitted.width, fitted.height, width, height, limits);
+  const at = (x, y, id = 1) => touchFrame([{ id, x, y }], width, height);
+  let next = elasticMove(camera, at(200, 300), at(260, 340), fitted.width, fitted.height, width, height, limits);
+  near(next.x, 60); near(next.y, 40);
+  // A long drag past the edge gives less than the finger moved, and never jumps back.
+  const limitX = (fitted.width * 3 - width) / 2;
+  camera = next;
+  let shownBefore = next.x;
+  for (let i = 0; i < 20; i++) {
+    next = elasticMove(camera, at(200 + i * 50, 300), at(250 + i * 50, 300), fitted.width, fitted.height, width, height, limits);
+    assert.ok(next.x >= shownBefore, 'keeps following the finger');
+    shownBefore = next.x; camera = next;
+  }
+  assert.ok(next.x > limitX && next.x < limitX + width, `past the edge: ${next.x} (limit ${limitX})`);
+  near(next.rawX, 60 + 1000, 'the raw camera keeps the whole pull');
+  // Catching it again (grab) continues from what is shown, without a jump.
+  const caught = grabCamera(next.zoom, next.x, next.y, fitted.width, fitted.height, width, height, limits);
+  near(caught.rawX, next.rawX, 'grab undoes the rubber band', 1e-6);
+
+  // A pinch within the limits keeps the map point under the fingers' midpoint.
+  const pair = (ax, ay, bx, by) => touchFrame([{ id: 1, x: ax, y: ay }, { id: 2, x: bx, y: by }], width, height);
+  camera = grabCamera(2, 0, 0, fitted.width, fitted.height, width, height, limits);
+  const p0 = pair(150, 300, 250, 300); const p1 = pair(100, 300, 300, 300);
+  next = elasticMove(camera, p0, p1, fitted.width, fitted.height, width, height, limits);
+  near(next.zoom, 4);
+  // The map point under the midpoint (offset -camera / zoom) is the same before and after.
+  near((p0.x - camera.x) / camera.zoom, (p1.x - next.x) / next.zoom);
+  // Pinching far past the maximum gives only a little.
+  camera = grabCamera(8, 0, 0, fitted.width, fitted.height, width, height, limits);
+  next = elasticMove(camera, pair(180, 300, 210, 300), pair(30, 300, 360, 300), fitted.width, fitted.height, width, height, limits);
+  assert.ok(next.zoom > 8 && next.zoom < 8 * Math.exp(0.22), `over-pinch shows ${next.zoom}`);
+});
+
+test('fling speed follows the latest movement, needs a moving finger and is capped', () => {
+  const { nextVelocity, releaseVelocity, pinchGlide, FLING_HOLD_MS, FLING_MAX_SPEED, PINCH_GLIDE_MAX } = physics;
+  let v = 0;
+  for (let i = 0; i < 30; i++) v = nextVelocity(v, 16, 16); // 1000 px/s
+  near(v, 1000, 'steady drag', 1);
+  // A slow drag ending in a flick flings at about the flick's speed.
+  v = 0;
+  for (let i = 0; i < 30; i++) v = nextVelocity(v, 2, 16);
+  for (let i = 0; i < 6; i++) v = nextVelocity(v, 40, 16);
+  assert.ok(v > 2000, `flick: ${v}`);
+  assert.equal(nextVelocity(500, 30, 0), 500, 'two events in the same millisecond do not spike');
+  assert.equal(releaseVelocity(1500, FLING_HOLD_MS + 1), 0, 'resting before lifting stops the map');
+  assert.equal(releaseVelocity(1500, 10), 1500);
+  assert.equal(releaseVelocity(30, 10), 0, 'barely moving is not a fling');
+  assert.equal(releaseVelocity(1e5, 10), FLING_MAX_SPEED);
+  assert.equal(releaseVelocity(-1e5, 10), -FLING_MAX_SPEED);
+  assert.equal(pinchGlide(0.2), 1, 'a slow pinch does not glide');
+  assert.ok(pinchGlide(3) > 1 && pinchGlide(3) <= PINCH_GLIDE_MAX);
+  near(pinchGlide(1e3), PINCH_GLIDE_MAX, 'capped');
+  near(pinchGlide(-1e3), 1 / PINCH_GLIDE_MAX, 'capped');
+});
+
+test('zooming about a point keeps it in place, and double taps are close in time and space', () => {
+  const { zoomAbout, isDoubleTap, DOUBLE_TAP_MS } = physics;
+  const width = 390; const height = 650; const limits = { min: 1, max: 8 };
+  const fitted = fitMap(width, height, 201, 258);
+  const camera = { zoom: 2, x: 20, y: -30 };
+  const focal = { x: 40, y: 60 };
+  const end = zoomAbout(camera, focal, 1.8, fitted.width, fitted.height, width, height, limits);
+  near(end.zoom, 3.6);
+  near((focal.x - camera.x) / camera.zoom, (focal.x - end.x) / end.zoom);
+  near((focal.y - camera.y) / camera.zoom, (focal.y - end.y) / end.zoom);
+  assert.equal(zoomAbout({ zoom: 7, x: 0, y: 0 }, focal, 1.8, fitted.width, fitted.height, width, height, limits).zoom, 8);
+  const out = zoomAbout({ zoom: 1.5, x: 30, y: 30 }, focal, 1 / 1.8, fitted.width, fitted.height, width, height, limits);
+  assert.equal(out.zoom, 1);
+  assert.equal(out.x, boundPan(out.x, fitted.width, width, 1), 'kept in bounds');
+  const first = { x: 100, y: 100, time: 1000 };
+  assert.ok(isDoubleTap(first, 110, 95, 1000 + DOUBLE_TAP_MS - 1));
+  assert.ok(!isDoubleTap(first, 110, 95, 1000 + DOUBLE_TAP_MS + 1), 'too slow');
+  assert.ok(!isDoubleTap(first, 200, 100, 1100), 'too far apart');
+});
+
+test('releasing the map glides, springs back from edges and zoom limits, and taps zoom', () => {
+  const width = 390; const height = 650;
+  const fitted = fitMap(width, height, 201, 258);
+  const setup = (props = {}) => {
+    const harness = componentHarness();
+    const controlsRef = { current: null };
+    const tree = harness.load('InteractiveMap.tsx', true).MapViewport({ width, height, floor: floor2View, controlsRef, ...props });
+    const { camera } = tree.props.children.props.children.props.children[1].props;
+    return { harness, camera, callbacks: harness.gesture.callbacks };
+  };
+  const manager = { activate() {}, end() {}, fail() {} };
+  const ev = (allTouches, changedTouches = allTouches) => ({ allTouches, changedTouches });
+  const drag = (h, points, { holdMs = 5, stepMs = 16 } = {}) => {
+    const { callbacks, clock } = { callbacks: h.harness.gesture.callbacks, clock: h.harness.clock };
+    callbacks.onTouchesDown(ev([{ id: 1, ...points[0] }]), manager);
+    for (const p of points.slice(1)) { clock.now += stepMs; callbacks.onTouchesMove(ev([{ id: 1, ...p }])); }
+    clock.now += holdMs;
+    const last = [{ id: 1, ...points.at(-1) }];
+    callbacks.onTouchesUp(ev(last, last), manager);
+    callbacks.onFinalize();
+  };
+  const line = (n, dx) => Array.from({ length: n }, (_, i) => ({ x: 100 + i * dx, y: 300 }));
+
+  // A quick drag glides on, within the map's bounds with a soft edge.
+  let h = setup();
+  h.camera.zoom.set(3);
+  drag(h, line(8, 20));
+  assert.equal(h.harness.decays.length, 2, 'both axes glide');
+  const [gx] = h.harness.decays;
+  assert.ok(gx.velocity > 800, `glide speed ${gx.velocity}`);
+  assert.equal(gx.rubberBandEffect, true);
+  near(gx.clamp[1], (fitted.width * 3 - width) / 2, 'glide stays within the map');
+
+  // Resting before lifting: no glide.
+  h = setup();
+  h.camera.zoom.set(3);
+  drag(h, line(8, 20), { holdMs: 200 });
+  assert.equal(h.harness.decays.length, 0);
+
+  // Pinching past the maximum springs back to it.
+  h = setup();
+  h.camera.zoom.set(8);
+  const pair = (a, b) => [{ id: 1, x: a, y: 300 }, { id: 2, x: b, y: 300 }];
+  h.callbacks.onTouchesDown(ev(pair(180, 210)), manager);
+  h.harness.clock.now += 16;
+  h.callbacks.onTouchesMove(ev(pair(30, 360)));
+  assert.ok(h.camera.zoom.value > 8, 'gives a little while pinching');
+  h.harness.clock.now += 200;
+  h.callbacks.onTouchesUp(ev([], pair(30, 360)), manager);
+  h.callbacks.onFinalize();
+  near(h.camera.zoom.value, 8, 'springs back to the maximum');
+
+  // On a phone a pinch's fingers lift one at a time; the last one, still moving outward,
+  // must not fling the map sideways (it used to glide right after zooming in).
+  h = setup();
+  h.camera.zoom.set(3);
+  h.callbacks.onTouchesDown(ev(pair(150, 250)), manager);
+  for (let i = 1; i <= 4; i++) { h.harness.clock.now += 16; h.callbacks.onTouchesMove(ev(pair(150 - i * 15, 250 + i * 15))); }
+  h.harness.clock.now += 8;
+  h.callbacks.onTouchesUp(ev([{ id: 2, x: 310, y: 300 }], [{ id: 1, x: 90, y: 300 }]), manager);
+  for (let i = 1; i <= 3; i++) { h.harness.clock.now += 16; h.callbacks.onTouchesMove(ev([{ id: 2, x: 310 + i * 25, y: 300 }])); }
+  h.harness.clock.now += 5;
+  h.callbacks.onTouchesUp(ev([], [{ id: 2, x: 385, y: 300 }]), manager);
+  h.callbacks.onFinalize();
+  assert.equal(h.harness.decays.length, 0, 'no sideways glide after a pinch');
+
+  // Double tap zooms in on the tapped point; a two-finger tap zooms out.
+  h = setup();
+  const tapAt = (touches) => {
+    h.callbacks.onTouchesDown(ev(touches), manager);
+    h.harness.clock.now += 50;
+    h.callbacks.onTouchesUp(ev([], touches), manager);
+    h.callbacks.onFinalize();
+  };
+  tapAt([{ id: 1, x: 250, y: 400 }]);
+  near(h.camera.zoom.value, 1, 'one tap does nothing');
+  h.harness.clock.now += 100;
+  tapAt([{ id: 1, x: 252, y: 398 }]);
+  near(h.camera.zoom.value, 1.8, 'double tap zooms in');
+  h.harness.clock.now += 1000;
+  tapAt(pair(150, 250));
+  near(h.camera.zoom.value, 1, 'two-finger tap zooms out');
+
+  // While choosing a start point by tapping, taps stay taps.
+  const taps = [];
+  h = setup({ onMapTap: (p) => taps.push(p) });
+  tapAt([{ id: 1, x: 250, y: 400 }]);
+  h.harness.clock.now += 100;
+  tapAt([{ id: 1, x: 250, y: 400 }]);
+  assert.equal(taps.length, 2);
+  near(h.camera.zoom.value, 1);
 });
 
 const { entranceFor } = require('../src/navigation/directions.ts');
