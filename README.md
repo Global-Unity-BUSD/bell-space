@@ -35,7 +35,7 @@ iPhone with Expo Go; Chat and Announcements are not in use with real students ye
 | [`shared/`](shared) | API types and labels used by the app, server and website |
 | [`deploy/`](deploy) | Docker Compose (PostgreSQL 17 + the server) and the encrypted backup script |
 | [`maps/`](maps) | Floor-plan SVGs, the source of truth for the campus map |
-| [`tools/`](tools) | `campus-trace` (generates `maps/`), `route-review` (generates `docs/route-review.md`) |
+| [`tools/`](tools) | `campus-trace` (generates `maps/`), `route-review` (generates `docs/route-review.md`), `translation-test` (machine-translation test) |
 | [`reference/`](reference) | Traced overlays and review images |
 | [`docs/`](docs) | Documentation |
 

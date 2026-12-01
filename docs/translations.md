@@ -119,6 +119,9 @@ on the school server next to the website and database (planned size: 4 cores,
   usable:** sentences were often wrong in meaning, and sometimes it invented
   unrelated text. The models only write Eastern Armenian.
 
+Full results (every direction, example translations): [translation-test-2026-12-01.md](translation-test-2026-12-01.md);
+scripts to run it again: [../tools/translation-test/](../tools/translation-test/README.md).
+
 So the server can afford a small translator, but Opus-MT is not good enough for
 Armenian. Before building translation, test a model with better Armenian that
 fits in about 1 GB (for example NLLB-200 600M, whose license is non-commercial,
