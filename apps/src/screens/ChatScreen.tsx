@@ -478,7 +478,7 @@ function ChatContent() {
       <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Header title="Chat" subtitle="Ask an approved student guide for help finding your way or settling in." />
         <HowItWorks />
-        <SignIn intro="Sign in to ask or answer a question. The map, Q&A and Updates work without signing in." />
+        <SignIn intro="Sign in to ask or answer a question. The map, Q&A and Announcements work without signing in." />
       </ScrollView>
     );
   }

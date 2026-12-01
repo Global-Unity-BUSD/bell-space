@@ -6,7 +6,7 @@ import {
 } from '../../shared/api.ts';
 import { api, errorText, formatDateTime } from './api.ts';
 
-// Staff accounts are one of two types: Chats, or Chats + Updates (which also
+// Staff accounts are one of two types: Chats, or Chats + Announcements (which also
 // manages accounts). Student and guide accounts are test accounts for now
 // (server: npm run seed:test), so they are listed here but not edited.
 
@@ -45,7 +45,7 @@ function SectionChoice({ value, onChange }: { value: Topic[]; onChange: (s: Topi
       ))}
       <p className="hint">
         Staff see and answer only the conversations in their sections. With no section, they get the general questions
-        (Navigation, New student help, Other) and none of the sections. Section staff can also post Updates for their sections.
+        (Navigation, New student help, Other) and none of the sections. Section staff can also post Announcements for their sections.
       </p>
     </fieldset>
   );
@@ -123,7 +123,7 @@ function EditStaff({ account, me, onDone }: { account: AccountRow; me: Me; onDon
           <dt>Created</dt><dd>{formatDateTime(account.created_at)}{account.test_account ? ' (test account)' : ''}</dd>
         </dl>
         <TypeChoice value={type} onChange={setType} disabled={self} />
-        {self && <p className="hint">You cannot change your own access. Another Chats + Updates staff member can.</p>}
+        {self && <p className="hint">You cannot change your own access. Another Chats + Announcements staff member can.</p>}
         <SectionChoice value={sections} onChange={setSections} />
         {!typeOf(account) && <p className="alert warn">This account has a custom set of permissions ({staffTypeLabel(account.permissions)}). Choose a type to replace it.</p>}
         <label className="field">New password <span className="hint">Optional. Signs the account out everywhere.</span>

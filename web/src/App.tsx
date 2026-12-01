@@ -8,7 +8,8 @@ import { UpdatesPage } from './UpdatesPage.tsx';
 
 const PAGES: { id: string; label: string; permission: StaffPermission }[] = [
   { id: 'chats', label: 'Chats', permission: 'support' },
-  { id: 'updates', label: 'Updates', permission: 'updates' },
+  // Shown as Announcements; the page id, permission and API keep the name "updates".
+  { id: 'updates', label: 'Announcements', permission: 'updates' },
   { id: 'accounts', label: 'Accounts', permission: 'manage_accounts' },
 ];
 

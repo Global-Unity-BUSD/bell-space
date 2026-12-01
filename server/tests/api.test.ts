@@ -123,6 +123,71 @@ test('updates: editors write, everyone reads published, photos follow the update
   assert.equal((await t.call('uma', 'PATCH', `/v1/updates/${id}`, { title: 'gone' })).status, 404);
 });
 
+test('announcement details: dates, kind, audience, photos, PDFs and links, checked by the server and the database', async () => {
+  const t = await setup();
+  const boundary = 'bellboundary';
+  const upload = async (url: string, field: string, name: string, type: string, bytes: Buffer, who: Who = 'uma') => t.app.inject({
+    method: 'POST', url, headers: { authorization: `Bearer ${await t.signIn(who)}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+    payload: Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="${name}"\r\nContent-Type: ${type}\r\n\r\n`),
+      bytes, Buffer.from(`\r\n--${boundary}--\r\n`)]),
+  });
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n');
+  // PDFs: checked by their bytes, editors only, the original name kept (cleaned).
+  assert.equal((await upload('/v1/updates/files', 'file', 'x.pdf', 'application/pdf', png)).statusCode, 400, 'not a PDF');
+  assert.equal((await upload('/v1/updates/files', 'file', 'x.pdf', 'application/pdf', pdf, 'sam')).statusCode, 403);
+  const up = await upload('/v1/updates/files', 'file', 'C:\\fake\\Club <Fair> Flyer.pdf', 'application/pdf', pdf);
+  assert.equal(up.statusCode, 200, up.body);
+  const file = up.json().file;
+  assert.equal(file.name, 'Club Fair Flyer.pdf');
+  assert.equal(file.size, pdf.length);
+  const photo1 = (await upload('/v1/updates/photos', 'photo', 'a.png', 'image/png', png)).json().photo_path as string;
+  const photo2 = (await upload('/v1/updates/photos', 'photo', 'b.png', 'image/png', png)).json().photo_path as string;
+
+  const fields = {
+    title: 'Club fair', status: 'published', starts_at: '2026-12-03T20:00:00.000Z', ends_at: '2026-12-03T23:00:00.000Z',
+    deadline_at: '2026-12-01T07:59:00.000Z', kind: 'event', grades: [11, 12], audience_note: '  Age 16+  ',
+    photos: [photo1, photo2], files: [{ path: file.path, name: file.name, size: file.size }],
+    links: [{ label: ' Sign-up form ', url: ' https://forms.gle/abc123?x=1#y ' }, { label: '', url: 'https://bhs.org' }],
+  };
+  const made = await t.call('uma', 'POST', '/v1/updates', fields);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const u = made.body.update;
+  assert.equal(u.photo_path, photo1, 'the first photo is the card picture (older apps)');
+  assert.deepEqual(u.photo_urls, [`/v1/updates/photos/${photo1}`, `/v1/updates/photos/${photo2}`]);
+  assert.deepEqual(u.links, [{ label: 'Sign-up form', url: 'https://forms.gle/abc123?x=1#y' }, { label: '', url: 'https://bhs.org' }]);
+  assert.equal(u.audience_note, 'Age 16+');
+  assert.deepEqual(u.grades, [11, 12]);
+  assert.equal(u.files[0].url, `/v1/updates/files/${file.path}`);
+  // Everyone can open a published announcement's PDF.
+  const got = await t.app.inject({ method: 'GET', url: u.files[0].url });
+  assert.equal(got.statusCode, 200);
+  assert.equal(got.headers['content-type'], 'application/pdf');
+  assert.equal(got.rawPayload.toString('latin1', 0, 5), '%PDF-');
+
+  for (const bad of [
+    { links: [{ label: 'x', url: 'http://forms.gle/a' }] }, { links: [{ url: 'javascript:alert(1)' }] }, { links: [{ url: 'https://evil.com@good.com' }] },
+    { links: Array.from({ length: 5 }, (_, i) => ({ url: `https://a${i}.org` })) }, { grades: [8] }, { grades: [9, 9] }, { kind: 'party' },
+    { audience_note: 'x'.repeat(81) }, { photos: ['../../etc/passwd'] }, { files: [{ path: 'x.exe', name: 'x', size: 1 }] },
+    { starts_at: '2026-12-03T20:00:00.000Z', ends_at: '2026-12-02T20:00:00.000Z' },
+  ]) {
+    const res = await t.call('uma', 'POST', '/v1/updates', { title: 'Bad', ...bad });
+    assert.equal(res.status, 400, JSON.stringify(bad));
+  }
+  // Removing a photo and the PDF deletes the files nobody uses any more.
+  const edited = await t.call('uma', 'PATCH', `/v1/updates/${u.id}`, { photos: [photo2], files: [] });
+  assert.equal(edited.body.update.photo_path, photo2);
+  assert.equal((await t.app.inject({ method: 'GET', url: `/v1/updates/files/${file.path}`,
+    headers: { authorization: `Bearer ${await t.signIn('uma')}` } })).statusCode, 404, 'the unused PDF is removed');
+  // An older client sending only photo_path keeps photos in step.
+  assert.deepEqual((await t.call('uma', 'PATCH', `/v1/updates/${u.id}`, { photo_path: null })).body.update.photos, []);
+  // The database refuses bad details even if the server's checks were skipped.
+  await assert.rejects(t.db.owner((tx) => tx.query(`update updates set links = '[{"url":"javascript:alert(1)"}]' where id = $1`, [u.id])),
+    /valid_update_links|check constraint/);
+  await assert.rejects(t.db.owner((tx) => tx.query(`update updates set ends_at = starts_at - interval '1 day' where id = $1`, [u.id])),
+    /updates_ends_after_start/);
+});
+
 test('updates in other languages: staff-written, cleaned, checked, and hidden with their draft', async () => {
   const t = await setup();
   const created = await t.call('uma', 'POST', '/v1/updates', {

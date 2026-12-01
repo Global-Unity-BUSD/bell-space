@@ -28,7 +28,7 @@ export const QA_CATEGORIES: { id: QaCategory; label: string }[] = [
   { id: 'chat', label: 'Chat, privacy and safety' },
 ];
 
-export const QA_LINK_LABEL: Record<QaLink, string> = { navigation: 'Open Navigation', chat: 'Open Chat', updates: 'Open Updates' };
+export const QA_LINK_LABEL: Record<QaLink, string> = { navigation: 'Open Navigation', chat: 'Open Chat', updates: 'Open Announcements' };
 
 const entry = (id: string, category: QaCategory, question: string, answer: string, more: Partial<QaEntry> = {}): QaEntry =>
   ({ id, category, question, answer, ...more });
@@ -91,20 +91,20 @@ export const QA_ENTRIES: QaEntry[] = [
   entry('join-club', 'events', 'How do I join a club?', 'Visit the ASB room and ask about clubs and how to join.',
     { confirm: 'ASB room location (no room number is shown until it is verified) and how club sign-up works.' }),
   entry('find-events', 'events', 'Where can I find out about school events?',
-    'Check the Updates tab in Bell Space. You can also ask in the ASB room about other events.', { link: 'updates' }),
+    'Check the Announcements tab in Bell Space. You can also ask in the ASB room about other events.', { link: 'updates' }),
   entry('football-game', 'events', 'How do I go to a football game?',
-    'Check Updates for the game’s time and location. Students can go to the game and buy a ticket there. If ticket arrangements change for a game, its announcement will say so.',
+    'Check Announcements for the game’s time and location. Students can go to the game and buy a ticket there. If ticket arrangements change for a game, its announcement will say so.',
     { link: 'updates', confirm: 'Ticket sales at the venue, and whether any games use other arrangements.' }),
   entry('football-tickets', 'events', 'Where do I buy football game tickets?',
-    'Tickets are sold at the game venue. Check that game’s announcement in Updates for any changes.',
+    'Tickets are sold at the game venue. Check that game’s announcement in Announcements for any changes.',
     { link: 'updates', confirm: 'Ticket sales at the venue.' }),
   entry('event-alone', 'events', 'I don’t know anyone at a school event. Can I still go?',
     'Yes. You can ask ASB or a student guide what to expect before you go.', { link: 'chat' }),
-  entry('suggest-event', 'events', 'How do I suggest an event for Bell Space Updates?',
+  entry('suggest-event', 'events', 'How do I suggest an event for Bell Space Announcements?',
     'Ask ASB how to send in the event details. An approved editor checks them before they’re published.',
-    { confirm: 'How ASB collects event details for Updates.' }),
+    { confirm: 'How ASB collects event details for Announcements.' }),
   entry('event-missing', 'events', 'What if an event isn’t listed in Bell Space?',
-    'Ask ASB. Updates may not have every school event yet.', { link: 'updates' }),
+    'Ask ASB. Announcements may not have every school event yet.', { link: 'updates' }),
 
   // Chat, privacy and safety
   entry('who-answers', 'chat', 'Who answers Chat questions?',

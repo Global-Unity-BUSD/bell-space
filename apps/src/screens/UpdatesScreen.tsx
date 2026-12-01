@@ -1,8 +1,8 @@
 import * as ImagePicker from 'expo-image-picker';
 import { memo, useCallback, useEffect, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 
-import { updateIn, type Update as ServerUpdate } from '../../../shared/api';
+import { gradesLabel, GRADES, linkDomain, splitLinks, UPDATE_KINDS, updateIn, type Update as ServerUpdate, type UpdateKind } from '../../../shared/api';
 
 import { loadUpdates, removePhoto, saveUpdate, uploadPhoto, watchUpdates, type UpdateFields } from '../backend/api';
 import { useAuth } from '../backend/auth';
@@ -11,10 +11,10 @@ import { BACKEND } from '../backend/mode';
 import { loadUpdates as loadServerUpdates } from '../backend/server/api';
 import { serverUrl } from '../backend/server/client';
 import { useLive } from '../backend/server/live';
-import { dateBadge, feedOrder, formatWhen, LIMITS, SAMPLE_UPDATE, splitWhen, validateUpdate, type Update,
-  type UpdateDraft } from '../backend/updatesLogic';
-import { useI18n } from '../i18n';
-import { Button, Card, Field, Notice, StatusPill } from '../ui/controls';
+import { dateBadge, feedFilters, feedKinds, feedOrder, formatDeadline, formatRange, LIMITS, preview, SAMPLE_UPDATE, splitWhen,
+  studentFeed, validateUpdate, type FeedFilter, type FeedSort, type Update, type UpdateDraft } from '../backend/updatesLogic';
+import { useI18n, type Translator } from '../i18n';
+import { Button, Card, Chip, Field, Notice, Segmented, StatusPill } from '../ui/controls';
 import Icon from '../ui/Icon';
 import { SkeletonCards } from '../ui/Placeholder';
 import { colors, radius, space, type } from '../ui/theme';
@@ -54,11 +54,41 @@ function DateBadge({ iso }: { iso: string | null }) {
   );
 }
 
-function UpdateCard({ update, photo, editor, onEdit }: {
-  update: Update; photo?: ImageSourcePropType; editor: boolean; onEdit: () => void;
+/** Who an announcement is from: a section, or the whole school. */
+const sourceName = (t: Translator['t'], f: FeedFilter) =>
+  (f === 'all' ? t('updates.all') : f === 'school' ? t('updates.schoolWide') : t(`topic.${f}`));
+
+// Links open in the browser. Announcement links are https only (checked by the server);
+// addresses typed in the text may be http or https.
+const openLink = (url: string) => { Linking.openURL(url).catch(() => {}); };
+
+/** Text with its web addresses tappable. */
+function LinkedText({ text }: { text: string }) {
+  return (
+    <Text style={styles.text}>
+      {splitLinks(text).map((part, i) => (part.url
+        ? <Text key={i} style={styles.link} accessibilityRole="link" onPress={() => openLink(part.url!)}>{part.text}</Text>
+        : part.text))}
+    </Text>
+  );
+}
+
+// `onOpen`: a feed card (short text; the title and "Read more" open the whole announcement).
+// Without it the card shows everything: the full text with tappable links, every photo, the
+// PDFs and the links. `serverUrl` turns the server's relative file addresses into full ones.
+function UpdateCard({ update, photo, editor, onEdit, onOpen, fileUrl }: {
+  update: Update; photo?: ImageSourcePropType; editor: boolean; onEdit: () => void; onOpen?: () => void;
+  fileUrl?: (path: string) => string;
 }) {
   const { t, locale } = useI18n();
-  const when = formatWhen(update.starts_at, locale);
+  const when = formatRange(update.starts_at, update.ends_at, locale);
+  const short = onOpen ? preview(update.body) : null;
+  // Server announcements say where they come from (the Supabase pilot has no sections), and their type.
+  const source = update.section !== undefined
+    ? [sourceName(t, update.section ?? 'school'), update.kind ? t(`kind.${update.kind}`) : null].filter(Boolean).join(' · ') : null;
+  const audience = [gradesLabel(update.grades, (plural) => t(plural ? 'updates.gradesWord' : 'updates.grade')), update.audience_note]
+    .filter(Boolean).join(' · ');
+  const extras = Boolean(update.files?.length || update.links?.length || (update.photo_urls?.length ?? 0) > 1);
   return (
     <Card style={styles.updateCard}>
       {photo && <Photo source={photo} label={t('updates.photoFor', { title: update.title })} flush />}
@@ -69,10 +99,16 @@ function UpdateCard({ update, photo, editor, onEdit }: {
             {update.status === 'draft' && <StatusPill label={t('updates.draft')} tone="draft" />}
           </View>
         )}
+        {source && <Text style={styles.source}>{source}</Text>}
         <View style={styles.headline}>
           <DateBadge iso={update.starts_at} />
           <View style={styles.headlineText}>
-            <Text style={styles.updateTitle} accessibilityRole="header">{update.title}</Text>
+            {onOpen ? (
+              <Pressable onPress={onOpen} accessibilityRole="button" accessibilityHint={t('updates.readMore')}
+                style={({ pressed }) => pressed && styles.pressed}>
+                <Text style={styles.updateTitle}>{update.title}</Text>
+              </Pressable>
+            ) : <Text style={styles.updateTitle} accessibilityRole="header">{update.title}</Text>}
             <View style={styles.metaRow}>
               <Icon name="clock" color={colors.textMuted} size={15} />
               <Text style={styles.meta}>{when ?? t('updates.dateTba')}</Text>
@@ -81,9 +117,48 @@ function UpdateCard({ update, photo, editor, onEdit }: {
               <Icon name="pin" color={colors.textMuted} size={15} />
               <Text style={styles.meta}>{update.location || t('updates.locationTba')}</Text>
             </View>
+            {!!update.deadline_at && (
+              <View style={styles.metaRow}>
+                <Icon name="check" color={colors.brand} size={15} />
+                <Text style={[styles.meta, styles.deadline]}>{t('updates.signUpBy', { date: formatDeadline(update.deadline_at, locale) })}</Text>
+              </View>
+            )}
+            {!!audience && (
+              <View style={styles.metaRow}>
+                <Icon name="user" color={colors.textMuted} size={15} />
+                <Text style={styles.meta}>{audience}</Text>
+              </View>
+            )}
           </View>
         </View>
-        {!!update.body && <Text style={styles.text}>{update.body}</Text>}
+        {short ? (
+          <>
+            {!!short.text && <Text style={styles.text}>{short.text}</Text>}
+            {(short.more || extras) && (
+              <Pressable onPress={onOpen} accessibilityRole="button" hitSlop={8} style={({ pressed }) => pressed && styles.pressed}>
+                <Text style={styles.readMore}>{t('updates.readMore')}</Text>
+              </Pressable>
+            )}
+          </>
+        ) : (
+          <>
+            {!!update.body && <LinkedText text={update.body} />}
+            {/* The first photo is the card picture above; the others follow the text. */}
+            {(update.photo_urls ?? []).slice(1).map((url) => (
+              <Photo key={url} source={{ uri: fileUrl ? fileUrl(url) : url }} label={t('updates.photoFor', { title: update.title })} />
+            ))}
+            {(update.files ?? []).map((f) => (
+              <Button key={f.path} label={t('updates.openFile', { name: f.name })} kind="secondary" icon="area"
+                onPress={() => openLink(fileUrl && f.url ? fileUrl(f.url) : f.url ?? '')} />
+            ))}
+            {/* Each link says where it goes before it opens. */}
+            {(update.links ?? []).map((l) => (
+              <Button key={l.url} kind="secondary"
+                label={l.label ? t('updates.linkTo', { label: l.label, domain: linkDomain(l.url) }) : t('updates.openLink', { domain: linkDomain(l.url) })}
+                onPress={() => openLink(l.url)} />
+            ))}
+          </>
+        )}
         {update.sample && <Text style={styles.caption}>{t('updates.sampleCaption')}</Text>}
         {editor && <Button label={t('updates.edit')} kind="secondary" onPress={onEdit} />}
       </View>
@@ -216,11 +291,20 @@ function SupabaseUpdates({ active }: { active: boolean }) {
   );
 }
 
-/** The Bell Space server feed: published updates for everyone. Staff post them on the website. */
+/** The Bell Space server feed: published announcements for everyone. Staff post them on the website. */
 function ServerUpdates({ active }: { active: boolean }) {
   const { t, phrase, lang } = useI18n();
   const [list, setList] = useState<ServerUpdate[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sort, setSort] = useState<FeedSort>('newest');
+  const [filter, setFilter] = useState<FeedFilter>('all');
+  const [kind, setKind] = useState<UpdateKind | 'all'>('all');
+  // 0: every grade.
+  const [grade, setGrade] = useState(0);
+  // Type and grade filters fold away so the first announcement stays near the top.
+  const [moreFilters, setMoreFilters] = useState(false);
+  // The announcement shown in full (its title or "Read more" was tapped).
+  const [openId, setOpenId] = useState<string | null>(null);
   const refresh = useCallback(() => {
     loadServerUpdates().then((l) => { setList(l); setError(null); }).catch((e) => setError(errorText(e)));
   }, []);
@@ -231,22 +315,87 @@ function ServerUpdates({ active }: { active: boolean }) {
     return () => clearInterval(id);
   }, [active, refresh]);
   useLive(active, (h) => { if (h.t === 'updates' || h.t === 'resync') refresh(); });
-  const shown = feedOrder((list ?? []).filter((u) => u.status === 'published')) as ServerUpdate[];
+  const published = (list ?? []).filter((u) => u.status === 'published');
+  const filters = feedFilters(published);
+  // A filter for a section with no announcements left falls back to All.
+  const current = filters.includes(filter) ? filter : 'all';
+  const kinds = feedKinds(published, UPDATE_KINDS.map((k) => k.id));
+  const currentKind = kinds.includes(kind as UpdateKind) ? kind : 'all';
+  // Grade chips only when some announcement is for particular grades.
+  const byGrade = published.some((u) => u.grades?.length);
+  const shown = studentFeed(published, sort, current, undefined, { kind: currentKind, grade: byGrade ? grade : 0 }) as ServerUpdate[];
+  // How many of the folded filters are in use (shown on the button, so a hidden filter is never a surprise).
+  const activeExtra = Number(currentKind !== 'all') + Number(byGrade && grade > 0);
+  // The version staff wrote in the student's language; any blank part shows the English.
+  const inLang = (u: ServerUpdate) => ({ ...u, ...updateIn(u, lang) });
+  const photoOf = (u: ServerUpdate) => (u.photo_url ? { uri: serverUrl(u.photo_url) } : u.sample ? SAMPLE_PHOTOS[u.title] : undefined);
+  // If the open one is unpublished meanwhile, the feed shows again.
+  const open = openId ? published.find((u) => u.id === openId) : undefined;
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <View style={styles.header}>
-        <Text style={styles.title} accessibilityRole="header">{t('updates.title')}</Text>
-        <Text style={styles.muted}>{t('updates.subtitle')}</Text>
-      </View>
-      {error && <Notice text={phrase(error)} tone="error" />}
-      {!list && !error && <SkeletonCards />}
-      {list && shown.length === 0 && <Notice text={t('updates.empty')} />}
-      {/* The version staff wrote in the student's language; any blank part shows the English. */}
-      {shown.map((u) => (
-        <UpdateCard key={u.id} update={{ ...u, ...updateIn(u, lang) }} editor={false} onEdit={() => {}}
-          photo={u.photo_url ? { uri: serverUrl(u.photo_url) } : u.sample ? SAMPLE_PHOTOS[u.title] : undefined} />
-      ))}
-    </ScrollView>
+    <View style={styles.screen}>
+      {open && (
+        <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+          <View style={styles.editorHeader}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('updates.back')} onPress={() => setOpenId(null)} hitSlop={10}>
+              <Icon name="back" color={colors.brand} size={24} />
+            </Pressable>
+            <Text style={styles.backText} onPress={() => setOpenId(null)}>{t('updates.title')}</Text>
+          </View>
+          <UpdateCard update={inLang(open)} editor={false} onEdit={() => {}} photo={photoOf(open)} fileUrl={serverUrl} />
+        </ScrollView>
+      )}
+      {/* The feed stays mounted under the full view, so going back keeps its scroll position. */}
+      <ScrollView style={[styles.screen, open && styles.hidden]} contentContainerStyle={styles.content}>
+        <View style={styles.header}>
+          <Text style={styles.title} accessibilityRole="header">{t('updates.title')}</Text>
+          <Text style={styles.muted}>{t('updates.subtitle')}</Text>
+        </View>
+        {error && <Notice text={phrase(error)} tone="error" />}
+        {!list && !error && <SkeletonCards />}
+        {list && published.length === 0 && <Notice text={t('updates.empty')} />}
+        {published.length > 0 && (
+          <View style={styles.controls}>
+            <Segmented label={t('updates.sortBy')} value={sort} onChange={setSort}
+              options={[{ id: 'newest', label: t('updates.newest') }, { id: 'upcoming', label: t('updates.upcoming') }]} />
+            {filters.length > 0 && (
+              <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={t('updates.from')}>
+                {filters.map((f) => <Chip key={f} label={sourceName(t, f)} selected={f === current} onPress={() => setFilter(f)} />)}
+              </View>
+            )}
+            {(kinds.length > 0 || byGrade) && (
+              <Pressable onPress={() => setMoreFilters((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: moreFilters }}
+                hitSlop={8} style={({ pressed }) => [styles.moreFilters, pressed && styles.pressed]}>
+                <Text style={styles.readMore}>
+                  {t(moreFilters ? 'updates.fewerFilters' : 'updates.moreFilters')}
+                  {activeExtra > 0 ? ` (${activeExtra})` : ''}
+                </Text>
+              </Pressable>
+            )}
+            {moreFilters && kinds.length > 0 && (
+              <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={t('updates.typeFilter')}>
+                {(['all', ...kinds] as const).map((k) => (
+                  <Chip key={k} label={k === 'all' ? t('updates.allTypes') : t(`kind.${k}`)} selected={k === currentKind} onPress={() => setKind(k)} />
+                ))}
+              </View>
+            )}
+            {moreFilters && byGrade && (
+              <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={t('updates.gradeFilter')}>
+                {[0, ...GRADES].map((g) => (
+                  <Chip key={g} label={g ? `${t('updates.grade')} ${g}` : t('updates.allGrades')} selected={g === grade} onPress={() => setGrade(g)} />
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+        {published.length > 0 && shown.length === 0 && (
+          <Notice text={t(sort === 'upcoming' ? 'updates.noUpcoming' : 'updates.noneHere')} />
+        )}
+        {shown.map((u) => (
+          <UpdateCard key={u.id} update={inLang(u)} editor={false} onEdit={() => {}} photo={photoOf(u)}
+            onOpen={() => setOpenId(u.id)} />
+        ))}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -276,6 +425,16 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   meta: { fontSize: 15, color: colors.textMuted },
   text: { ...type.body },
+  link: { color: colors.brand, textDecorationLine: 'underline' },
+  readMore: { ...type.body, color: colors.brand, fontWeight: '600' },
+  deadline: { color: colors.brand, fontWeight: '600' },
+  moreFilters: { alignSelf: 'flex-start', paddingVertical: 2 },
+  source: { ...type.caption, color: colors.brand, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
+  pressed: { opacity: 0.6 },
+  hidden: { display: 'none' },
+  backText: { ...type.body, color: colors.brand, fontWeight: '600' },
+  controls: { gap: space.sm },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   caption: { ...type.caption },
   label: { ...type.label },
   group: { gap: space.sm },

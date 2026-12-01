@@ -88,7 +88,52 @@ export type Update = {
   translations: UpdateTranslations;
   /** The chat section it comes from (its staff edit it), or null for school-wide. */
   section?: Topic | null;
+  // Details (migration 012). Optional: older servers send none.
+  /** When a multi-day event or a period (for example a volunteer window) ends. */
+  ends_at?: string | null;
+  /** Sign up or apply by. */
+  deadline_at?: string | null;
+  /** What kind of announcement it is (UPDATE_KINDS), or null. */
+  kind?: UpdateKind | null;
+  /** Grades it is for (9-12); empty means everyone. */
+  grades?: number[];
+  /** A short note on who it is for, for example "Age 16+" or "Dual enrollment students". */
+  audience_note?: string | null;
+  /** Photos in order; the first is the card picture (also photo_path, for older apps). */
+  photos?: string[];
+  /** URLs of the photos, relative to the server. */
+  photo_urls?: string[];
+  /** PDF files (flyers, instructions). */
+  files?: UpdateFile[];
+  /** Labeled https links (for example "Sign-up form"). */
+  links?: UpdateLink[];
 };
+export type UpdateFile = { path: string; name: string; size: number; url?: string };
+export type UpdateLink = { label: string; url: string };
+
+/** Kinds of announcement (from what the College and Career Center posts), in the order staff pick them. */
+export type UpdateKind = 'event' | 'college_visit' | 'volunteer' | 'program' | 'scholarship' | 'job' | 'dual_enrollment' | 'reminder';
+export const UPDATE_KINDS: { id: UpdateKind; label: string }[] = [
+  { id: 'event', label: 'Event' },
+  { id: 'college_visit', label: 'College visit' },
+  { id: 'volunteer', label: 'Volunteer / service hours' },
+  { id: 'program', label: 'Program or internship' },
+  { id: 'scholarship', label: 'Scholarship / financial aid' },
+  { id: 'job', label: 'Job / work permit' },
+  { id: 'dual_enrollment', label: 'Dual enrollment' },
+  { id: 'reminder', label: 'Deadline / reminder' },
+];
+export const GRADES = [9, 10, 11, 12] as const;
+/** Limits on an announcement's details (the server and the database check them too). */
+export const UPDATE_LIMITS = { photos: 4, files: 4, links: 4, linkLabel: 60, audienceNote: 80, fileName: 100, fileBytes: 10 * 1024 * 1024 };
+/** "Grades 11-12", "Grades 9, 11", "Grade 12": a short label for a list of grades. */
+export function gradesLabel(grades: readonly number[] | undefined, word: (plural: boolean) => string = (plural) => (plural ? 'Grades' : 'Grade')) {
+  const g = [...new Set(grades ?? [])].sort((a, b) => a - b);
+  if (!g.length || g.length === GRADES.length) return null;
+  const consecutive = g.every((n, i) => i === 0 || n === g[i - 1]! + 1);
+  const list = g.length >= 2 && consecutive ? `${g[0]}-${g.at(-1)}` : g.join(', ');
+  return `${word(g.length > 1)} ${list}`;
+}
 
 /** Languages staff can write an update in, besides English (the app's languages). */
 export type UpdateLang = 'es' | 'hy' | 'ru';
@@ -174,23 +219,23 @@ export const STATUS_LABEL: Record<RequestStatus, string> = {
   resolved: 'Resolved',
 };
 export const PERMISSION_LABEL: Record<StaffPermission, string> = {
-  updates: 'Updates',
+  updates: 'Announcements',
   support: 'Chats',
   manage_accounts: 'Accounts',
 };
 /**
  * The two kinds of website staff. The server keeps three permissions; the
- * website offers only these combinations. "Chats + Updates" also manages
+ * website offers only these combinations. "Chats + Announcements" also manages
  * accounts and the supervision setting.
  */
 export const STAFF_TYPES: { id: 'chats' | 'chats_updates'; label: string; permissions: StaffPermission[]; description: string }[] = [
   { id: 'chats', label: 'Chats', permissions: ['support'],
     description: 'Reviews student requests, assigns guides, follows up and handles reports.' },
-  { id: 'chats_updates', label: 'Chats + Updates', permissions: ['support', 'updates', 'manage_accounts'],
-    description: 'Everything in Chats, plus posting Updates, staff accounts and the supervision setting.' },
+  { id: 'chats_updates', label: 'Chats + Announcements', permissions: ['support', 'updates', 'manage_accounts'],
+    description: 'Everything in Chats, plus posting Announcements, staff accounts and the supervision setting.' },
 ];
 
-/** "Chats", "Chats + Updates", or the raw list for any other combination. */
+/** "Chats", "Chats + Announcements", or the raw list for any other combination. */
 export function staffTypeLabel(permissions: StaffPermission[]) {
   const set = [...permissions].sort().join(',');
   const match = STAFF_TYPES.find((t) => [...t.permissions].sort().join(',') === set);
@@ -198,7 +243,37 @@ export function staffTypeLabel(permissions: StaffPermission[]) {
   return permissions.length ? permissions.map((p) => PERMISSION_LABEL[p]).join(', ') : 'No access';
 }
 
-export const LIMITS = { message: 1000, question: 1000, reason: 500, note: 1000, title: 120, location: 120, body: 600, name: 60 };
+export const LIMITS = { message: 1000, question: 1000, reason: 500, note: 1000, title: 120, location: 120, body: 600, name: 60, link: 500 };
+
+// An announcement link: https only, with a real host name (the same rule as the database,
+// migration 012). Regular expressions rather than URL(): React Native's URL has no hostname.
+const LINK = /^https:\/\/([A-Za-z0-9.-]+\.[A-Za-z]{2,})(:[0-9]+)?([/?#]\S*)?$/;
+/** Why a link cannot be used, or null when it is fine. */
+export function linkProblem(url: string): string | null {
+  if (url.length > LIMITS.link) return 'The link is too long.';
+  if (!url.startsWith('https://')) return 'Links must start with https://';
+  return LINK.test(url) ? null : 'That link is not a web address.';
+}
+/** "forms.gle" for https://www.forms.gle/abc: shown before a link is opened. */
+export function linkDomain(url: string) {
+  return LINK.exec(url)?.[1]!.toLowerCase().replace(/^www\./, '') ?? '';
+}
+/**
+ * Text split into plain parts and web links (http or https), so links typed in an
+ * announcement can be tapped. Punctuation right after a link is not part of it.
+ */
+export function splitLinks(text: string): { text: string; url?: string }[] {
+  const parts: { text: string; url?: string }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
+    const url = m[0].replace(/[.,;:!?)\]'"]+$/, '');
+    if (m.index > last) parts.push({ text: text.slice(last, m.index) });
+    parts.push({ text: url, url });
+    last = m.index + url.length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last) });
+  return parts;
+}
 
 export const topicLabel = (t: Topic) => TOPICS.find((x) => x.id === t)?.label ?? 'Other';
 export const TOPIC_IDS = TOPICS.map((t) => t.id);

@@ -32,8 +32,9 @@ export default function TabBar({ active, onChange }: { active: TabId; onChange: 
             <View style={[styles.iconWrap, selected && styles.iconWrapSelected]}>
               <Icon name={tab.icon} color={color} size={24} strokeWidth={selected ? 2.2 : 1.8} />
             </View>
-            {/* Long words (Ընտրանքներ) get a smaller size so the whole word always fits the tab. */}
-            <Text style={[styles.label, label.length > 9 && styles.longLabel, { color }, selected && styles.selectedLabel]}
+            {/* Long words (Ընտրանքներ, Announcements) get a smaller size so the whole word always fits the tab. */}
+            <Text style={[styles.label, label.length > 9 && styles.longLabel, label.length > 12 && styles.longerLabel, { color },
+              selected && styles.selectedLabel]}
               numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>{label}</Text>
           </Pressable>
         );
@@ -54,5 +55,6 @@ const styles = StyleSheet.create({
   iconWrapSelected: { backgroundColor: colors.brandSoft },
   label: { fontSize: 11.5, fontWeight: '500' },
   longLabel: { fontSize: 10.5 },
+  longerLabel: { fontSize: 9.5, letterSpacing: -0.2 },
   selectedLabel: { fontWeight: '700' },
 });

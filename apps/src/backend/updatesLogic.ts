@@ -1,4 +1,5 @@
-// Update (announcement) form rules that don't need the network.
+// Announcement ("update" in the code and API) rules that don't need the network.
+import type { Topic, UpdateFile, UpdateKind, UpdateLink } from '../../../shared/api';
 
 export type UpdateStatus = 'draft' | 'published';
 export type Update = {
@@ -12,6 +13,17 @@ export type Update = {
   status: UpdateStatus;
   published_at: string | null;
   updated_at: string;
+  /** The chat section it comes from, or null for school-wide (server only). */
+  section?: Topic | null;
+  // Details (server only, migration 012).
+  ends_at?: string | null;
+  deadline_at?: string | null;
+  kind?: UpdateKind | null;
+  grades?: number[];
+  audience_note?: string | null;
+  photo_urls?: string[];
+  files?: UpdateFile[];
+  links?: UpdateLink[];
 };
 export type UpdateDraft = { title: string; date: string; time: string; location: string; body: string };
 
@@ -81,4 +93,83 @@ export function validateUpdate(draft: UpdateDraft): { error: string } | { starts
 export function feedOrder(list: Update[]) {
   const key = (u: Update) => u.published_at ?? u.updated_at;
   return [...list].sort((a, b) => (a.status === b.status ? key(b).localeCompare(key(a)) : a.status === 'draft' ? -1 : 1));
+}
+
+// ---------------------------------------------------------------- the students' feed
+
+export type FeedSort = 'newest' | 'upcoming';
+/** 'all', 'school' (school-wide), or one section. */
+export type FeedFilter = 'all' | 'school' | Topic;
+
+/** Start of the phone's current day: Upcoming keeps today's events until the day ends. */
+const startOfDay = (now: number) => { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+/** The next date that matters from `today` on: the deadline, the start or the end; null when all have passed. */
+export function nextDate(u: Update, today: number) {
+  const dates = [u.deadline_at, u.starts_at, u.ends_at].filter((d): d is string => Boolean(d))
+    .map((d) => Date.parse(d)).filter((t) => t >= today);
+  return dates.length ? Math.min(...dates) : null;
+}
+
+/**
+ * The feed students see. Newest: as feedOrder. Upcoming: announcements with a deadline,
+ * start or end from today on, the soonest of those first (a sign-up stays listed until its
+ * deadline, a period until it ends). Then only the chosen section (or school-wide), type
+ * and grade (announcements for every grade always match a grade).
+ */
+export function studentFeed(list: Update[], sort: FeedSort, filter: FeedFilter, now = Date.now(),
+  { kind = 'all', grade = 0 }: { kind?: UpdateKind | 'all'; grade?: number } = {}) {
+  const shown = list.filter((u) => (filter === 'all' || (filter === 'school' ? !u.section : u.section === filter))
+    && (kind === 'all' || u.kind === kind)
+    && (!grade || !u.grades?.length || u.grades.includes(grade)));
+  if (sort === 'newest') return feedOrder(shown);
+  const today = startOfDay(now);
+  return shown.map((u) => ({ u, next: nextDate(u, today) })).filter((x) => x.next !== null)
+    .sort((a, b) => a.next! - b.next!).map((x) => x.u);
+}
+
+/** The types worth offering as filters: those used, in the staff's order, when more than one is used. */
+export function feedKinds(list: Update[], order: readonly UpdateKind[]): UpdateKind[] {
+  const used = new Set(list.map((u) => u.kind).filter(Boolean));
+  return used.size > 1 ? order.filter((k) => used.has(k)) : [];
+}
+
+/** "Thu, Dec 3 · 12:00 – 3:00 PM" (one day) or "Nov 27 – Dec 19" (several days). */
+export function formatRange(start: string | null, end: string | null | undefined, locale = 'en-US') {
+  if (!start) return null;
+  if (!end) return formatWhen(start, locale);
+  const a = new Date(start); const b = new Date(end);
+  const time = (d: Date) => d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  if (a.toDateString() === b.toDateString()) {
+    return `${a.toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' })} · ${time(a)} – ${time(b)}`;
+  }
+  const day = (d: Date) => d.toLocaleDateString(locale, { month: 'short', day: 'numeric', ...(a.getFullYear() !== b.getFullYear() ? { year: 'numeric' } : {}) });
+  return `${day(a)} – ${day(b)}`;
+}
+
+/** "Dec 19" (or "Dec 19, 3:00 PM" when a time other than the end of the day was set). */
+export function formatDeadline(iso: string, locale = 'en-US') {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' });
+  return d.getHours() === 23 && d.getMinutes() === 59 ? day : `${day}, ${d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}`;
+}
+
+/** The filters worth offering: All, then each source that has at least one announcement. */
+export function feedFilters(list: Update[]): FeedFilter[] {
+  const sources = new Set<FeedFilter>(list.map((u) => u.section ?? 'school'));
+  const order: FeedFilter[] = ['school', 'academics', 'college_career', 'sports', 'clubs_events'];
+  const present = order.filter((f) => sources.has(f));
+  return present.length > 1 ? ['all', ...present] : [];
+}
+
+/**
+ * The start of a long text for a feed card: whole words only, about `max` characters,
+ * with "…" when there is more (the full announcement opens on tap).
+ */
+export function preview(text: string, max = 160): { text: string; more: boolean } {
+  const t = text.trim();
+  if (t.length <= max) return { text: t, more: false };
+  const cut = t.slice(0, max + 1);
+  const space = cut.search(/\s\S*$/);
+  return { text: `${(space > max / 2 ? cut.slice(0, space) : t.slice(0, max)).replace(/[\s.,;:!?-]+$/, '')}…`, more: true };
 }

@@ -130,3 +130,80 @@ test('updates: offline sample has no invented date, and date badges read clearly
   assert.equal(updates.dateBadge(null), null);
   assert.deepEqual(updates.dateBadge(updates.parseWhen('2026-11-06', '19:00').iso), { month: 'NOV', day: '6' });
 });
+
+test('announcements feed: Newest or Upcoming (today on, soonest first), by section, short previews', () => {
+  const now = Date.parse('2026-11-30T15:00:00Z');
+  const u = (id, over) => ({ id, title: id, starts_at: null, location: null, body: '', photo_path: null, sample: false,
+    status: 'published', published_at: '2026-11-20T10:00:00Z', updated_at: '2026-11-20T10:00:00Z', section: null, ...over });
+  const today = new Date(now); today.setHours(0, 0, 0, 0);
+  const list = [
+    u('past', { starts_at: '2026-11-01T18:00:00Z', published_at: '2026-11-29T10:00:00Z' }),
+    u('later', { starts_at: '2026-12-10T18:00:00Z', section: 'sports', published_at: '2026-11-28T10:00:00Z' }),
+    u('soon', { starts_at: '2026-12-02T18:00:00Z', section: 'clubs_events', published_at: '2026-11-27T10:00:00Z' }),
+    u('earlier-today', { starts_at: new Date(today.getTime() + 60_000).toISOString(), published_at: '2026-11-26T10:00:00Z' }),
+    u('no-date', { published_at: '2026-11-30T10:00:00Z' }),
+  ];
+  const ids = (l) => l.map((x) => x.id);
+  assert.deepEqual(ids(updates.studentFeed(list, 'newest', 'all', now)), ['no-date', 'past', 'later', 'soon', 'earlier-today']);
+  assert.deepEqual(ids(updates.studentFeed(list, 'upcoming', 'all', now)), ['earlier-today', 'soon', 'later'],
+    'past events and undated announcements are not upcoming; today stays all day');
+  assert.deepEqual(ids(updates.studentFeed(list, 'newest', 'sports', now)), ['later']);
+  assert.deepEqual(ids(updates.studentFeed(list, 'newest', 'school', now)), ['no-date', 'past', 'earlier-today']);
+  assert.deepEqual(updates.feedFilters(list), ['all', 'school', 'sports', 'clubs_events']);
+  assert.deepEqual(updates.feedFilters([u('a'), u('b')]), [], 'one source only: no filter chips');
+
+  assert.deepEqual(updates.preview('Short text.'), { text: 'Short text.', more: false });
+  const long = 'The club fair is on the Quad. '.repeat(10);
+  const p = updates.preview(long);
+  assert.equal(p.more, true);
+  assert.ok(p.text.endsWith('…') && p.text.length <= 161);
+  assert.ok(long.startsWith(p.text.slice(0, -1)), 'cut at a whole word');
+  assert.ok(!/\s…$/.test(p.text) && !/[.,]…$/.test(p.text));
+});
+
+test('announcement links: https only, the domain shown before opening, addresses in the text tappable', () => {
+  const { linkProblem, linkDomain, splitLinks } = require('../../shared/api.ts');
+  assert.equal(linkProblem('https://forms.gle/abc'), null);
+  assert.equal(linkProblem('https://www.burbankusd.org/page?x=1#top'), null);
+  for (const bad of ['http://forms.gle/a', 'javascript:alert(1)', 'https://localhost', 'https://a@b.com', 'ftp://x.com', 'https://x .com']) {
+    assert.ok(linkProblem(bad), bad);
+  }
+  assert.equal(linkDomain('https://www.Forms.gle/abc'), 'forms.gle');
+  assert.deepEqual(splitLinks('Sign up at https://forms.gle/abc. Questions? See http://bhs.org/faq)'), [
+    { text: 'Sign up at ' }, { text: 'https://forms.gle/abc', url: 'https://forms.gle/abc' },
+    { text: '. Questions? See ' }, { text: 'http://bhs.org/faq', url: 'http://bhs.org/faq' }, { text: ')' },
+  ]);
+  assert.deepEqual(splitLinks('No links here'), [{ text: 'No links here' }]);
+});
+
+test('announcement details: Upcoming keeps sign-ups and periods until they pass; type and grade filters; labels', () => {
+  const now = Date.parse('2026-11-30T15:00:00Z');
+  const u = (id, over) => ({ id, title: id, starts_at: null, location: null, body: '', photo_path: null, sample: false,
+    status: 'published', published_at: '2026-11-20T10:00:00Z', updated_at: '2026-11-20T10:00:00Z', section: null, grades: [], ...over });
+  const list = [
+    u('window', { starts_at: '2026-11-27T18:00:00Z', ends_at: '2026-12-19T05:00:00Z', kind: 'volunteer', grades: [11, 12] }),
+    u('signup', { starts_at: '2027-01-09T18:00:00Z', deadline_at: '2026-12-10T07:59:00Z', kind: 'program' }),
+    u('over', { starts_at: '2026-11-01T18:00:00Z', ends_at: '2026-11-02T18:00:00Z', kind: 'volunteer' }),
+    u('visit', { starts_at: '2026-12-02T20:00:00Z', kind: 'college_visit', grades: [12] }),
+  ];
+  const ids = (l) => l.map((x) => x.id);
+  assert.deepEqual(ids(updates.studentFeed(list, 'upcoming', 'all', now)), ['visit', 'signup', 'window'],
+    'soonest next date first: a deadline counts, a period stays until it ends, past ones go');
+  assert.deepEqual(ids(updates.studentFeed(list, 'newest', 'all', now, { kind: 'volunteer' })), ['window', 'over']);
+  assert.deepEqual(ids(updates.studentFeed(list, 'newest', 'all', now, { grade: 11 })), ['window', 'signup', 'over'],
+    'announcements for every grade always match');
+  assert.deepEqual(updates.feedKinds(list, ['event', 'college_visit', 'volunteer', 'program']), ['college_visit', 'volunteer', 'program']);
+  assert.deepEqual(updates.feedKinds([list[0]], ['volunteer']), [], 'one type only: no type chips');
+
+  const { gradesLabel } = require('../../shared/api.ts');
+  assert.equal(gradesLabel([12]), 'Grade 12');
+  assert.equal(gradesLabel([12, 11]), 'Grades 11-12');
+  assert.equal(gradesLabel([9, 11]), 'Grades 9, 11');
+  assert.equal(gradesLabel([9, 10, 11, 12]), null, 'every grade: no label');
+  assert.equal(gradesLabel([]), null);
+  const range = updates.formatRange('2026-11-27T18:00:00Z', '2026-12-19T05:00:00Z', 'en-US');
+  assert.match(range, /^Nov 2\d – Dec 1\d$/);
+  assert.match(updates.formatRange('2026-12-03T20:00:00Z', '2026-12-03T23:00:00Z', 'en-US'), / – /);
+  const endOfDay = new Date(2026, 11, 19, 23, 59).toISOString();
+  assert.equal(updates.formatDeadline(endOfDay, 'en-US'), 'Sat, Dec 19', 'the end of a day shows the day only');
+});
