@@ -7,7 +7,7 @@ Design and order of work: `docs/backend-plan.md`. Node 22.18+ (runs `.ts` direct
 ## Run on your computer (no Docker needed)
 
 Without `DATABASE_URL`, the server uses an embedded development database in
-`server/data/dev-db` (PGlite, real Postgres). Photos go in `server/data/photos`.
+`server/data/dev-db` (PGlite, real Postgres). Uploaded photos and PDFs go in `server/data/photos`.
 
 ```bash
 cd server && npm install
@@ -21,7 +21,8 @@ Staff website, either:
 
 Test accounts (`@bellspace.test`, fictional): `student1`, `student2`,
 `guide1`, `guide2` (students who are also guides), `staff-chats` (Chats) and
-`staff-admin` (Chats + Announcements, which also manages accounts). Students and
+`staff-admin` (Chats + Announcements, which also manages accounts), and section staff
+`staff-academics`, `staff-college`, `staff-sports` and `staff-clubs` (Chats, one section each). Students and
 guides use the app; the website is for staff.
 
 ## The app against this server

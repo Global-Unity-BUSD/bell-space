@@ -39,7 +39,8 @@ in `server/tests/rules.test.ts` against the real migration.
 * Students (and guides, who are students with a guide profile) use the app.
 * Staff use the website as one of two types: **Chats**, or **Chats + Announcements**
   (which also manages accounts and the supervision setting). The server stores
-  three permissions (`support`, `updates`, `manage_accounts`).
+  three permissions (`support`, `updates`, `manage_accounts`). Chats staff assigned to
+  a section also get the Announcements page, for their own sections only.
 * Passwords are scrypt hashes; sessions are random tokens stored hashed and can be
   revoked. District sign-on will replace passwords (`accounts.external_id`).
 

@@ -4,8 +4,17 @@
 
 * [project.md](project.md): what Bell Space is, the current stage, and the principles.
 * [architecture.md](architecture.md): how the app, server, website and database fit together.
-* [translations.md](translations.md): the app's four languages, what is translated, and the
-  review needed before release.
+* [translations.md](translations.md): the app's four languages, what is translated, the
+  review needed before release, and the machine-translation test.
+
+## For developers
+
+* [developer-guide.md](developer-guide.md): a tour of the code, how a request flows,
+  step-by-step recipes for common changes, and the checks to run.
+* Folder guides: [../apps/README.md](../apps/README.md) (phone app),
+  [../web/README.md](../web/README.md) (staff website), [../shared/README.md](../shared/README.md)
+  (shared types and rules), [../deploy/README.md](../deploy/README.md) (installing on the
+  school server, backups, updates), [../tools/route-review/README.md](../tools/route-review/README.md).
 
 ## Backend, website and Chat
 

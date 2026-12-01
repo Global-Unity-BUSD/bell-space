@@ -1,5 +1,31 @@
 # Current TODO
 
+## Status (2026-12-01)
+
+Done since the server work below (details: `docs/changelog.md`):
+* Security phase S1 (`docs/security.md`): separate database logins, rate limits,
+  trusted proxy, the app's token in secure storage (`expo-secure-store`), encrypted backups.
+* Chat: sections, staff messages during review, unread indicators, ending a
+  conversation, reports for 7 days after it ends, pins (up to 5), deleting test requests.
+* Announcements (renamed from Updates): sections, translations written by staff,
+  types, dates, grades, photos, PDFs and links with drag and drop.
+* App: four languages, map physics (and the phone fix after a pinch), pausing in the
+  background.
+* Docker (`deploy/`) runs on this computer with migrations 001 to 012.
+
+Open:
+* [ ] Try the map physics fix on a real phone (iPhone and Android).
+* [ ] Run the app on a phone against the server (Chat end to end, guide view).
+* [ ] Native speakers check the Spanish, Armenian and Russian app texts (`docs/translations.md`).
+* [ ] Security phases S2 and S3 (`docs/security.md`), including clean-up of expired
+  sessions and of photos or PDFs uploaded but never saved.
+* [ ] Machine translation: tested Opus-MT on a 4-core, 4 GB setup (2026-12-01). Fast
+  and small, Spanish good, Russian usable, Armenian not usable. Choose another model
+  for Armenian or more server memory before building it.
+* [ ] Staff cannot take a request back from a guide; only the guide can decline.
+* [ ] BUSD IT: server, HTTPS, sign-on, retention, and the open questions in `docs/backend-plan.md`.
+* [ ] Later: push notifications (needs a development build).
+
 ## Current Task: self-hosted server and staff website (2026-11-22)
 
 Plan: `docs/backend-plan.md`. Run: `server/README.md`. Done (plan steps 1–5):
@@ -30,12 +56,11 @@ Plan: `docs/backend-plan.md`. Run: `server/README.md`. Done (plan steps 1–5):
   Light / Dark / System theme. Two staff types: Chats, and Chats + Updates (also Accounts
   and the supervision setting). Students and guides are test accounts, listed read-only.
 
-Not done yet:
+Not done at the time (2026-11-22); current open items are under Status above:
 * [ ] Guide view in the app (Assigned to you, Mark done, Decline) is covered by tests, not yet tapped through.
 * [ ] Not yet run on an iPhone or Android phone against the server.
-* [ ] The phone stores its session token in AsyncStorage, as the Supabase pilot did;
-  expo-secure-store would be safer (new dependency, needs approval).
-* [ ] `deploy/` is written but not run (no Docker on this machine).
+* [x] The phone's session token moved from AsyncStorage to expo-secure-store (S1, 2026-11-30).
+* [x] `deploy/` runs in Docker on this computer (2026-11-30).
 * [ ] Unused uploaded photos (uploaded, never saved) are not cleaned up.
 * [ ] Staff cannot take a request back from a guide; only the guide can decline.
 * [ ] Later: push notifications; BUSD sign-on.

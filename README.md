@@ -6,6 +6,7 @@ Chat on a website. Everything runs on one school-managed server.
 
 * Scope and status: [docs/project.md](docs/project.md) and [TODO.md](TODO.md)
 * How the parts fit together: [docs/architecture.md](docs/architecture.md)
+* New to the code: [docs/developer-guide.md](docs/developer-guide.md)
 * What changed recently: [docs/changelog.md](docs/changelog.md)
 * All documentation: [docs/README.md](docs/README.md)
 * Rules for AI agents working here: [AGENTS.md](AGENTS.md)

@@ -95,3 +95,33 @@ student) should read each language file and correct it. Points to check:
   translation) still says students can stay anonymous to a guide (`qa.askText`,
   the `ask-anonymously` entry). Chat no longer has anonymity: guides and staff
   see the student's name. Fix the English wording first, then the translations.
+
+## Machine translation test (2026-12-01)
+
+Not built. Students and staff do not have machine translation yet; staff write
+announcement translations by hand. A test checked whether a translator could run
+on the school server next to the website and database (planned size: 4 cores,
+4 GB memory, 25 to 40 GB disk):
+
+* **Model:** Opus-MT (University of Helsinki), six one-direction models
+  (English to and from Spanish, Russian and Armenian), compressed to int8 with
+  CTranslate2. Other pairs go through English.
+* **Setup:** Docker on a laptop; the database, server and translator shared 4
+  cores, and the translator was limited to 2 cores and 1 GB.
+* **Size and speed:** about 600 MB of memory with all six models loaded, about
+  1.3 GB of disk, ready 2 s after start. A short chat line took 0.1 to 0.3 s;
+  through English (for example Spanish to Armenian) 0.4 to 0.9 s; a 230-character
+  announcement 0.6 to 0.9 s.
+* **Website while translating:** the median response stayed under 10 ms (6 ms
+  idle, 7.5 ms busy) and the slowest stayed under 50 ms, with no errors.
+* **Quality:** Spanish was good. Russian was usable but made mistakes (UCLA came
+  out as a made-up acronym; "seniors" as a military rank). **Armenian was not
+  usable:** sentences were often wrong in meaning, and sometimes it invented
+  unrelated text. The models only write Eastern Armenian.
+
+So the server can afford a small translator, but Opus-MT is not good enough for
+Armenian. Before building translation, test a model with better Armenian that
+fits in about 1 GB (for example NLLB-200 600M, whose license is non-commercial,
+or M2M-100), or plan for more memory (8 GB allows larger models such as
+MADLAD-400 or TranslateGemma 4B). Every machine translation should be shown with
+its original and checked by staff before an announcement is published.
