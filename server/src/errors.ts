@@ -13,7 +13,7 @@ export function describeError(error: unknown): { status: number; message: string
   if (error instanceof HttpError) return { status: error.status, message: error.message };
   const e = (error ?? {}) as DbError & { statusCode?: number; validation?: unknown };
   if (e.validation) return { status: 400, message: 'Some fields are missing or not valid.' };
-  if (e.statusCode === 413 || e.code === 'FST_REQ_FILE_TOO_LARGE') return { status: 413, message: 'That file is too large (5 MB at most).' };
+  if (e.statusCode === 413 || e.code === 'FST_REQ_FILE_TOO_LARGE') return { status: 413, message: 'That file is too large (10 MB at most).' };
   if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) return { status: e.statusCode, message: e.message ?? 'Bad request.' };
   switch (e.code) {
     // Raised by the database's checked functions with a readable message.

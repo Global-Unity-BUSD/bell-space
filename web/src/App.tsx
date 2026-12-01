@@ -84,7 +84,6 @@ function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
 
 // ---------------------------------------------------------------- shell
 
-/** Requests waiting for review, for the count beside "Chats". */
 /** Requests with something new from a student or guide that this staff member hasn't opened. */
 function useUnreadCount(enabled: boolean) {
   const [count, setCount] = useState(0);
