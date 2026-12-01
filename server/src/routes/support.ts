@@ -24,7 +24,9 @@ export function registerSupport(app: FastifyInstance, db: Db, limits: Limits) {
         `select * from support_requests order by status = 'resolved', updated_at desc limit 300`);
       const [{ supervision_mode } = { supervision_mode: 'all_requests' }] = await tx.query<{ supervision_mode: string }>(
         `select value as supervision_mode from settings where key = 'supervision_mode'`);
-      if (!staff) return { requests, supervision_mode };
+      // Conversations this account pinned to the top (its own pins only, newest first).
+      const pinned = (await tx.query<{ id: string }>('select my_pins() as id')).map((r) => r.id);
+      if (!staff) return { requests, supervision_mode, pinned };
       const reports = await tx.query<Report>(
         `select id, request_id, reporter_name, reason, created_at, resolved_at from reports
          where resolved_at is null or resolved_at > now() - interval '7 days' order by created_at desc`);
@@ -35,7 +37,7 @@ export function registerSupport(app: FastifyInstance, db: Db, limits: Limits) {
          where g.active and not a.disabled order by a.display_name`);
       // Requests with something new from a student or guide since this staff member last opened them.
       const unread = (await tx.query<{ id: string }>('select unread_requests() as id')).map((r) => r.id);
-      return { requests, reports, guides, supervision_mode, unread };
+      return { requests, reports, guides, supervision_mode, unread, pinned };
     });
   });
 
@@ -75,7 +77,9 @@ export function registerSupport(app: FastifyInstance, db: Db, limits: Limits) {
       const messages = readable
         ? await tx.query<RequestMessage>('select * from thread_messages($1, $2)', [id, after])
         : [];
-      if (!me.permissions.includes('support')) return { request, messages, thread_hidden: !readable };
+      const [{ my_report_open } = { my_report_open: false }] = await tx.query<{ my_report_open: boolean }>(
+        'select my_report_open($1)', [id]);
+      if (!me.permissions.includes('support')) return { request, messages, thread_hidden: !readable, my_report_open };
       if (readable) await tx.query('select record_staff_view($1)', [id]);
       await tx.query('select mark_request_read($1)', [id]);
       const events = await tx.query<RequestEvent>(
@@ -83,7 +87,7 @@ export function registerSupport(app: FastifyInstance, db: Db, limits: Limits) {
       const reports = await tx.query<Report>(
         'select id, request_id, reporter_name, reason, created_at, resolved_at from reports where request_id = $1 order by created_at', [id]);
       const [{ can_delete } = { can_delete: false }] = await tx.query<{ can_delete: boolean }>('select can_delete_request($1) as can_delete', [id]);
-      return { request, messages, thread_hidden: !readable, events, reports, can_delete };
+      return { request, messages, thread_hidden: !readable, my_report_open, events, reports, can_delete };
     });
   });
 
@@ -125,7 +129,10 @@ export function registerSupport(app: FastifyInstance, db: Db, limits: Limits) {
   // Move a request still in To review to another section (or the general topics).
   action('forward', 'forward_request', { name: 'topic', schema: { enum: TOPIC_IDS }, required: true });
   action('decline', 'decline_request', { name: 'reason', schema: optionalText(LIMITS.reason) });
+  // Older app versions; the app now uses 'end'.
   action('done', 'mark_guide_done', { name: 'note', schema: optionalText(LIMITS.reason) });
+  // The student or the assigned guide ends the conversation; it goes to staff follow-up.
+  action('end', 'end_conversation', { name: 'reason', schema: optionalText(LIMITS.reason) });
   action('resolve', 'resolve_request', { name: 'note', schema: optionalText(LIMITS.note) });
   action('withdraw', 'withdraw_request');
 
@@ -138,6 +145,21 @@ export function registerSupport(app: FastifyInstance, db: Db, limits: Limits) {
     const [{ report_id } = { report_id: null }] = await db.as(me.id, (tx) =>
       tx.query<{ report_id: string }>('select report_request($1, $2) as report_id', [id, (req.body as { reason: string }).reason]));
     return { report_id };
+  });
+
+  // Pin a conversation to the top of your own lists, or unpin it (at most 5 pins).
+  app.post('/v1/support/requests/:id/pin', {
+    schema: { params: idParam, body: { type: 'object', required: ['pinned'], additionalProperties: false, properties: { pinned: { type: 'boolean' } } } },
+  }, async (req) => {
+    const me = need(req);
+    limits.action('pin', me.id);
+    const { id } = req.params as { id: string };
+    const on = (req.body as { pinned: boolean }).pinned;
+    const pinned = await db.as(me.id, async (tx) => {
+      await tx.query('select set_request_pin($1, $2)', [id, on]);
+      return (await tx.query<{ id: string }>('select my_pins() as id')).map((r) => r.id);
+    });
+    return { pinned };
   });
 
   app.post('/v1/support/reports/:id/resolve', { schema: { params: idParam } }, async (req) => {

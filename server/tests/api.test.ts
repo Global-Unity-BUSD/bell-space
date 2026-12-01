@@ -165,6 +165,29 @@ test('unread over HTTP: the staff list says what is new, opening a request clear
   assert.equal((await t.call('sam', 'GET', '/v1/support')).body.unread, undefined);
 });
 
+test('ending, reporting and pins over HTTP', async () => {
+  const t = await setup();
+  const asked = await t.call('sam', 'POST', '/v1/support/requests', { topic: 'navigation', question: 'Where is 1155?' });
+  const id = asked.body.request.id as string;
+  await t.call('sofia', 'POST', `/v1/support/requests/${id}/assign`, { guide_id: t.ids.gina });
+  const ended = await t.call('gina', 'POST', `/v1/support/requests/${id}/end`, { reason: 'Answered' });
+  assert.equal(ended.status, 200);
+  assert.equal(ended.body.request.status, 'follow_up');
+  const late = await t.call('gina', 'POST', `/v1/support/requests/${id}/messages`, { body: 'one more' });
+  assert.equal(late.status, 409);
+  assert.match(late.body.error, /conversation has ended/);
+  assert.equal((await t.call('sam', 'GET', `/v1/support/requests/${id}`)).body.my_report_open, false);
+  assert.equal((await t.call('sam', 'POST', `/v1/support/requests/${id}/report`, { reason: 'Not answered' })).status, 200);
+  assert.equal((await t.call('sam', 'GET', `/v1/support/requests/${id}`)).body.my_report_open, true);
+  const pinned = await t.call('sam', 'POST', `/v1/support/requests/${id}/pin`, { pinned: true });
+  assert.deepEqual(pinned.body.pinned, [id]);
+  assert.deepEqual((await t.call('sam', 'GET', '/v1/support')).body.pinned, [id]);
+  assert.deepEqual((await t.call('sofia', 'GET', '/v1/support')).body.pinned, [], 'pins are per person');
+  assert.equal((await t.call('riley', 'POST', `/v1/support/requests/${id}/pin`, { pinned: true })).status, 403);
+  assert.equal((await t.call('sam', 'POST', `/v1/support/requests/${id}/pin`, { on: true })).status, 400, 'checked body');
+  assert.deepEqual((await t.call('sam', 'POST', `/v1/support/requests/${id}/pin`, { pinned: false })).body.pinned, []);
+});
+
 test('delete over HTTP: account managers delete test requests; the detail says whether you may', async () => {
   const t = await setup();
   await t.db.owner((tx) => tx.query(`update accounts set test_account = true where email = 'student2@bellspace.test'`));

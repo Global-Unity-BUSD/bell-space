@@ -117,6 +117,12 @@ const ui = {
   'chat.decline': 'Decline',
   'chat.withdraw': 'Withdraw',
   'chat.report': 'Report',
+  'chat.end': 'End conversation',
+  'chat.endExplain': 'The conversation goes to school staff, who follow up and close it.',
+  'chat.endReason': 'Note for staff (optional)',
+  'chat.pin': 'Pin to top',
+  'chat.unpin': 'Unpin',
+  'chat.pinned': 'Pinned',
   'topic.academics': 'Classes & Academic Planning',
   'topic.college_career': 'College & Career',
   'topic.sports': 'Sports',
@@ -262,6 +268,14 @@ const phrases = {
   'This request is already resolved.': '',
   'Only the assigned guide can decline this request.': '',
   'Only the assigned guide can mark this request done.': '',
+  // Rate limits and reports (server/src/limits.ts, migration 010).
+  'You are doing that too often. Wait a little, then try again.': '',
+  'You already reported this conversation. Staff will look at it.': '',
+  // Ending and pinning conversations (migration 011).
+  'Only the student or the assigned guide can end this conversation while it is open.': '',
+  'This conversation has ended. Staff will follow up with the student.': '',
+  'This conversation ended more than 7 days ago, so it can no longer be reported.': '',
+  'You can pin up to 5 conversations. Unpin one first.': '',
 };
 
 // Words placed inside phrases, and titles other code sets.

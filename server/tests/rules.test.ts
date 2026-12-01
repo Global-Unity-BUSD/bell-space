@@ -158,6 +158,97 @@ test('guide done → staff follow-up in the same thread → resolved, then close
   await t.ask('sam', 'a'); await t.ask('sam', 'b');
 });
 
+test('ending a conversation: the student or the assigned guide, to staff follow-up; the guide then stops writing', async () => {
+  const t = await setup();
+  const r = await t.ask('sam');
+  await t.fails('sam', 'select * from end_conversation($1, null)', [r.id], /Only the student or the assigned guide/);
+  await t.rows('sofia', 'select * from assign_guide($1, $2)', [r.id, t.ids.gina]);
+  for (const who of ['riley', 'omar', 'sofia'] as Who[]) {
+    await t.fails(who, 'select * from end_conversation($1, null)', [r.id], /Only the student or the assigned guide/);
+  }
+  const ended = await t.one<Req>('gina', 'select * from end_conversation($1, $2)', [r.id, 'Showed the way']);
+  assert.equal(ended.status, 'follow_up');
+  await t.fails('gina', 'select * from send_message($1, $2)', [r.id, 'one more thing'], /conversation has ended/);
+  await t.fails('gina', 'select * from end_conversation($1, null)', [r.id], /Only the student/);
+  // The student still reaches staff in the same thread.
+  assert.equal((await t.send('sam', r.id, 'It did not really help')).sender_role, 'student');
+  assert.equal((await t.send('sofia', r.id, 'Staff here, let us fix that')).sender_role, 'staff');
+  const events = await t.rows<{ kind: string; detail: string | null; actor_name: string }>('sofia',
+    'select kind, detail, actor_name from request_events where request_id = $1 order by id', [r.id]);
+  assert.deepEqual(events.at(-1), { kind: 'ended', detail: 'Showed the way', actor_name: events.at(-1)!.actor_name });
+  assert.equal((await t.rows<{ id: string }>('sofia', 'select unread_requests() as id', [])).length, 1, 'ending is new for staff');
+
+  // The student can end it too, with a guide or with staff.
+  const r2 = await t.ask('sam', 'Where is the library?');
+  await t.rows('sofia', 'select * from keep_with_staff($1)', [r2.id]);
+  assert.equal((await t.one<Req>('sam', 'select * from end_conversation($1, null)', [r2.id])).status, 'follow_up');
+});
+
+test('reports: while open and for 7 days after resolution, once at a time; the app learns its report is open', async () => {
+  const t = await setup();
+  const r = await t.ask('sam');
+  await t.rows('sofia', 'select * from assign_guide($1, $2)', [r.id, t.ids.gina]);
+  await t.rows('gina', 'select * from end_conversation($1, null)', [r.id]);
+  await t.rows('sofia', 'select * from resolve_request($1, null)', [r.id]);
+  const open = async (who: Who) => (await t.one<{ my_report_open: boolean }>(who, 'select my_report_open($1)', [r.id])).my_report_open;
+  assert.equal(await open('sam'), false);
+  await t.rows('sam', 'select report_request($1, $2)', [r.id, 'The guide ended it without answering']);
+  assert.equal(await open('sam'), true);
+  assert.equal(await open('gina'), false, 'only your own report');
+  await t.fails('sam', 'select report_request($1, $2)', [r.id, 'again'], /already reported/);
+  assert.deepEqual((await t.rows<{ id: string }>('sofia', 'select unread_requests() as id', [])).map((x) => x.id), [r.id],
+    'a report on a resolved conversation is new for staff');
+  const [report] = await t.rows<{ id: string }>('sofia', 'select id from reports where request_id = $1', [r.id]);
+  await t.rows('sofia', 'select resolve_report($1)', [report!.id]);
+  assert.equal(await open('sam'), false);
+  // 8 days after resolution: too late.
+  await t.db.owner((tx) => tx.query(`update support_requests set resolved_at = now() - interval '8 days' where id = $1`, [r.id]));
+  await t.fails('sam', 'select report_request($1, $2)', [r.id, 'late'], /more than 7 days ago/);
+});
+
+test('pins: your own, only conversations you can see, at most 5, gone when access ends', async () => {
+  const t = await setup();
+  const pins = async (who: Who) => (await t.rows<{ id: string }>(who, 'select my_pins() as id', [])).map((x) => x.id);
+  const pin = (who: Who, id: string, on = true) => t.rows(who, 'select set_request_pin($1, $2)', [id, on]);
+  const a = await t.ask('sam', 'a');
+  const b = await t.ask('sam', 'b');
+  await pin('sam', a.id);
+  await pin('sam', a.id); // twice is fine
+  await pin('sam', b.id);
+  assert.deepEqual(await pins('sam'), [b.id, a.id], 'newest pin first');
+  assert.deepEqual(await pins('sofia'), [], 'pins are per person');
+  await pin('sofia', a.id);
+  assert.deepEqual(await pins('sofia'), [a.id]);
+  await t.fails('riley', 'select set_request_pin($1, true)', [a.id], /Not your request/);
+  await t.fails('gina', 'select set_request_pin($1, true)', [a.id], /Not your request/);
+  await t.fails('sam', 'select * from request_pins', [], /permission denied/);
+  await pin('sam', a.id, false);
+  assert.deepEqual(await pins('sam'), [b.id]);
+
+  // At most 5 (staff see many conversations; withdrawn ones stay visible to them).
+  const many: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const r = await t.ask('riley', `question ${i}`);
+    await t.rows('riley', 'select * from withdraw_request($1)', [r.id]);
+    many.push(r.id);
+  }
+  await pin('sofia', a.id, false);
+  for (const id of many.slice(0, 5)) await pin('sofia', id);
+  await t.fails('sofia', 'select set_request_pin($1, true)', [many[5]!], /up to 5/);
+
+  // Forwarded to a section Sofia does not handle: her pin stops showing and no longer counts.
+  const fresh = await t.ask('riley', 'When are soccer tryouts?');
+  await pin('sofia', many[0]!, false);
+  await pin('sofia', fresh.id);
+  await t.rows('sofia', 'select * from forward_request($1, $2)', [fresh.id, 'sports']);
+  assert.ok(!(await pins('sofia')).includes(fresh.id), 'a pin vanishes when access ends');
+  await pin('sofia', many[5]!);
+  assert.equal((await pins('sofia')).length, 5, 'the vanished pin does not count toward 5');
+  // Deleted with the conversation.
+  await t.db.owner((tx) => tx.query('delete from support_requests where id = $1', [many[1]!]));
+  assert.equal((await pins('sofia')).length, 4);
+});
+
 test('staff can message during review: the request moves to With staff (not sensitive), a guide can still be assigned', async () => {
   const t = await setup();
   const r = await t.ask('sam', 'Where is my class?');

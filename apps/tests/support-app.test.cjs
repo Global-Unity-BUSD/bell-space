@@ -32,6 +32,30 @@ test('who can write: nobody before assignment or after resolution; guides not wi
   for (const status of ['with_guide', 'follow_up', 'with_staff']) assert.equal(s.canSend(req({ status }), 'student'), true);
   assert.equal(s.canSend(req({ status: 'with_guide' }), 'guide'), true);
   assert.equal(s.canSend(req({ status: 'with_staff' }), 'guide'), false);
+  assert.equal(s.canSend(req({ status: 'follow_up' }), 'guide'), false, 'a guide stops writing once the conversation ends');
+});
+
+test('pinned conversations come first, newest pin first; then the usual order', () => {
+  const list = [
+    req({ id: 'old', updated_at: '2026-11-22T09:00:00Z' }),
+    req({ id: 'done', status: 'resolved', updated_at: '2026-11-22T12:00:00Z' }),
+    req({ id: 'new', updated_at: '2026-11-22T11:00:00Z' }),
+  ];
+  assert.deepEqual(s.splitLists(list, 'sam', ['done', 'old']).asked.map((r) => r.id), ['done', 'old', 'new']);
+  assert.deepEqual(s.splitLists(list, 'sam', ['gone']).asked.map((r) => r.id), ['new', 'old', 'done']);
+});
+
+test('ending and reporting: who may end, and reports for 7 days after resolution', () => {
+  assert.equal(s.canEnd(req({ status: 'with_guide' }), 'guide'), true);
+  assert.equal(s.canEnd(req({ status: 'with_guide' }), 'student'), true);
+  assert.equal(s.canEnd(req({ status: 'with_staff' }), 'student'), true);
+  assert.equal(s.canEnd(req({ status: 'with_staff' }), 'guide'), false);
+  for (const status of ['submitted', 'follow_up', 'resolved']) assert.equal(s.canEnd(req({ status }), 'student'), false);
+  const now = Date.parse('2026-11-30T12:00:00Z');
+  assert.equal(s.canReport(req({ status: 'submitted' }), now), false);
+  assert.equal(s.canReport(req({ status: 'follow_up' }), now), true);
+  assert.equal(s.canReport(req({ status: 'resolved', resolved_at: '2026-11-25T12:00:00Z' }), now), true);
+  assert.equal(s.canReport(req({ status: 'resolved', resolved_at: '2026-11-22T12:00:00Z' }), now), false);
 });
 
 test('names and state cards follow the flow', () => {

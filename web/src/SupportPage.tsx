@@ -7,7 +7,10 @@ import {
 import { announceRead, api, errorText, formatDateTime, timeAgo, useLive } from './api.ts';
 
 // unread: requests with something new from a student or guide since this staff member last opened them.
-type Overview = { requests: SupportRequest[]; reports: Report[]; guides: Guide[]; supervision_mode: string; unread?: string[] };
+// pinned: this staff member's pinned requests, newest pin first (at most 5).
+type Overview = {
+  requests: SupportRequest[]; reports: Report[]; guides: Guide[]; supervision_mode: string; unread?: string[]; pinned?: string[];
+};
 type Detail = {
   request: SupportRequest; messages: RequestMessage[]; thread_hidden: boolean;
   events: RequestEvent[]; reports: Report[];
@@ -30,6 +33,8 @@ const STATUS_TAG: Record<RequestStatus, string> = {
 
 const EVENT_LABEL: Record<string, string> = {
   submitted: 'Submitted', declined: 'Declined', guide_done: 'Marked done', kept_by_staff: 'Kept with staff',
+  // The student or the guide ended the conversation; it moved to Follow-up.
+  ended: 'Ended (moved to Follow-up)',
   taken_by_staff: 'Taken by staff (messaged during review)',
   forwarded: 'Forwarded',
   resolved: 'Resolved', withdrawn: 'Withdrawn', reported: 'Reported', report_resolved: 'Report handled', viewed: 'Viewed',
@@ -192,6 +197,7 @@ function Actions({ detail, guides, onChanged }: { detail: Detail; guides: Guide[
 function RequestDetail({ id, me, overview, hint, onChanged, onRead, onDeleted }: {
   id: string; me: Me; overview: Overview; hint: number; onChanged: () => void; onRead: () => void; onDeleted: () => void;
 }) {
+  const pinned = overview.pinned?.includes(id) ?? false;
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const readRef = useRef(onRead);
@@ -211,6 +217,10 @@ function RequestDetail({ id, me, overview, hint, onChanged, onRead, onDeleted }:
   const resolveReport = async (reportId: string) => {
     try { await api('POST', `/v1/support/reports/${reportId}/resolve`); load(); onChanged(); } catch (e) { setError(errorText(e)); }
   };
+  // Pins are this staff member's own; the list keeps them at the top of every tab.
+  const togglePin = async () => {
+    try { await api('POST', `/v1/support/requests/${id}/pin`, { pinned: !pinned }); setError(null); onChanged(); } catch (e) { setError(errorText(e)); }
+  };
   const remove = async () => {
     const n = detail.messages.length;
     if (!confirm(`Delete this test request from ${r.student_name}? Its ${n} message${n === 1 ? '' : 's'}, history and reports are deleted too. This cannot be undone.`)) return;
@@ -224,6 +234,12 @@ function RequestDetail({ id, me, overview, hint, onChanged, onRead, onDeleted }:
           {r.sensitive && <span className="tag violet">Sensitive</span>}
           {openReports.length > 0 && <span className="tag danger">Reported</span>}
           <span className={`tag ${STATUS_TAG[r.status]}`}>{STATUS_LABEL[r.status]}</span>
+          {overview.pinned && (
+            <button className="btn" onClick={togglePin} aria-pressed={pinned}
+              title={pinned ? 'Remove from the top of your list' : 'Keep at the top of your list (up to 5)'}>
+              {pinned ? 'Unpin' : 'Pin to top'}
+            </button>
+          )}
         </div>
       </div>
       <div className="panel-body">
@@ -316,6 +332,10 @@ export function SupportPage({ me }: { me: Me }) {
   const current = FILTERS.find((f) => f.id === filter)!;
   const shown = overview.requests.filter((r) => current.match(r, reported));
   if (current.id === 'review') shown.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  // Pinned requests first in every tab (newest pin first); the rest keep their order.
+  const pins = overview.pinned ?? [];
+  const pinRank = (id: string) => { const i = pins.indexOf(id); return i < 0 ? pins.length : i; };
+  shown.sort((a, b) => pinRank(a.id) - pinRank(b.id));
 
   return (
     <>
@@ -347,8 +367,9 @@ export function SupportPage({ me }: { me: Me }) {
                         {unread.has(r.id) && <span className="unread-dot" title="Something new you haven't opened" aria-label="New" />}
                         <strong>{r.student_name}</strong>
                         <div className="small muted">{topicLabel(r.topic)}{r.guide_name ? ` · ${r.guide_name}` : ''}</div>
-                        {(r.sensitive || reported.has(r.id)) && (
+                        {(r.sensitive || reported.has(r.id) || pins.includes(r.id)) && (
                           <div className="actions" style={{ marginTop: 4 }}>
+                            {pins.includes(r.id) && <span className="tag" title="You pinned this request">Pinned</span>}
                             {r.sensitive && <span className="tag violet">Sensitive</span>}
                             {reported.has(r.id) && <span className="tag danger">Reported</span>}
                           </div>

@@ -19,9 +19,11 @@ export const STATUS_TONE: Record<RequestStatus, Tone> = {
 export const studentStatus = (status: RequestStatus, t: T = EN.t) => t(`status.${status}`);
 
 /** Requests I asked, and (guides) requests staff assigned to me. Newest activity first; resolved last. */
-export function splitLists(requests: SupportRequest[], me: string) {
-  const order = (a: SupportRequest, b: SupportRequest) =>
-    Number(a.status === 'resolved') - Number(b.status === 'resolved') || b.updated_at.localeCompare(a.updated_at);
+// Pinned conversations first (newest pin first), then open before resolved, newest first.
+export function splitLists(requests: SupportRequest[], me: string, pinned: readonly string[] = []) {
+  const pin = (r: SupportRequest) => { const i = pinned.indexOf(r.id); return i < 0 ? Infinity : i; };
+  const order = (a: SupportRequest, b: SupportRequest) => (pin(a) - pin(b) || 0)
+    || Number(a.status === 'resolved') - Number(b.status === 'resolved') || b.updated_at.localeCompare(a.updated_at);
   return {
     asked: requests.filter((r) => r.student_id === me).sort(order),
     assigned: requests.filter((r) => r.guide_id === me).sort(order),
@@ -33,7 +35,21 @@ export const viewerOf = (r: SupportRequest, me: string): Viewer => (r.student_id
 /** Whether this person can write in the thread now (the server checks too). */
 export function canSend(r: SupportRequest, viewer: Viewer) {
   if (viewer === 'student') return r.status === 'with_guide' || r.status === 'follow_up' || r.status === 'with_staff';
-  return r.status === 'with_guide' || r.status === 'follow_up';
+  // A guide's part ends when the conversation goes to staff follow-up (migration 011).
+  return r.status === 'with_guide';
+}
+
+/** Whether this person can end the conversation now (it then goes to staff follow-up). */
+export function canEnd(r: SupportRequest, viewer: Viewer) {
+  return r.status === 'with_guide' || (viewer === 'student' && r.status === 'with_staff');
+}
+
+// Reports are accepted while the conversation is open and for 7 days after it is resolved.
+export const REPORT_DAYS = 7;
+export function canReport(r: SupportRequest, now = Date.now()) {
+  if (r.status === 'submitted') return false;
+  if (r.status !== 'resolved') return true;
+  return !r.resolved_at || now - Date.parse(r.resolved_at) < REPORT_DAYS * 24 * 3600 * 1000;
 }
 
 /** Who the conversation is with, for the list and the thread header. */

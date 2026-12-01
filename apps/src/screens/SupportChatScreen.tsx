@@ -3,12 +3,14 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 
 import { LANGUAGES, languageLabel, LIMITS, TOPICS, type Me, type RequestMessage, type SupportRequest, type Topic } from '../../../shared/api';
 import {
-  declineRequest, loadRequest, loadSupport, markDone, reportRequest, sendMessage, submitRequest, withdrawRequest, type SupportOverview,
+  declineRequest, endConversation, loadRequest, loadSupport, reportRequest, sendMessage, setPinned, submitRequest, withdrawRequest,
+  type SupportOverview,
 } from '../backend/server/api';
 import { useServerAuth } from '../backend/server/auth';
 import { useLive } from '../backend/server/live';
 import {
-  canSend, checkInput, mergeMessages, otherParty, senderLabel, splitLists, stateCard, STATUS_TONE, studentStatus, viewerOf, type Viewer,
+  canEnd, canReport, canSend, checkInput, mergeMessages, otherParty, senderLabel, splitLists, stateCard, STATUS_TONE, studentStatus,
+  viewerOf, type Viewer,
 } from '../backend/supportLogic';
 import { useI18n, type Key, type Translator } from '../i18n';
 import { Button, Card, Chip, Field, Notice, StatusPill } from '../ui/controls';
@@ -88,20 +90,32 @@ function HowItWorks() {
   );
 }
 
-function RequestRow({ r, viewer, onPress }: { r: SupportRequest; viewer: Viewer; onPress: () => void }) {
+// `pinned` undefined: the server has no pins (older version), so no pin button.
+// The pin is a sibling of the row's button, not inside it (a button cannot hold a button).
+function RequestRow({ r, viewer, onPress, pinned, onPin }: {
+  r: SupportRequest; viewer: Viewer; onPress: () => void; pinned?: boolean; onPin?: () => void;
+}) {
   const { t, locale } = useI18n();
+  const label = [pinned ? t('chat.pinned') : null, topicName(t, r.topic), studentStatus(r.status, t), otherParty(r, viewer, t)];
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${topicName(t, r.topic)}, ${studentStatus(r.status, t)}, ${otherParty(r, viewer, t)}`}
-      onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-      <View style={styles.rowText}>
+    <View style={styles.row}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label.filter(Boolean).join(', ')}
+        onPress={onPress} style={({ pressed }) => [styles.rowMain, pressed && styles.rowPressed]}>
         <View style={styles.rowTop}>
           <StatusPill label={studentStatus(r.status, t)} tone={STATUS_TONE[r.status]} />
           <Text style={styles.rowMeta}>{meta(t, r)} · {day(r.created_at, locale)}</Text>
         </View>
         <Text style={styles.rowTitle} numberOfLines={2}>{r.question}</Text>
         <Text style={styles.rowMeta}>{otherParty(r, viewer, t)}</Text>
-      </View>
-    </Pressable>
+      </Pressable>
+      {onPin && (
+        <Pressable onPress={onPin} hitSlop={8} accessibilityRole="button" accessibilityState={{ selected: pinned }}
+          accessibilityLabel={`${t(pinned ? 'chat.unpin' : 'chat.pin')}: ${r.question}`}
+          style={({ pressed }) => [styles.pinButton, pinned && styles.pinOn, pressed && styles.pinPressed]}>
+          <Icon name="pushpin" size={18} color={pinned ? colors.brand : colors.textFaint} strokeWidth={pinned ? 2.4 : 2} />
+        </Pressable>
+      )}
+    </View>
   );
 }
 
@@ -176,7 +190,7 @@ function Thread({ request, me, staffReadsAll, hint, onBack, onChanged }: {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [panel, setPanel] = useState<'report' | 'decline' | 'withdraw' | null>(null);
+  const [panel, setPanel] = useState<'report' | 'decline' | 'withdraw' | 'end' | null>(null);
   const [reason, setReason] = useState('');
   const [reported, setReported] = useState(false);
   const active = useContext(ChatActive);
@@ -191,7 +205,12 @@ function Thread({ request, me, staffReadsAll, hint, onBack, onChanged }: {
   useEffect(() => {
     if (!active) return;
     let live = true;
-    loadRequest(id, lastRef.current).then((d) => { if (live) setMessages((t) => mergeMessages(t, d.messages)); })
+    loadRequest(id, lastRef.current).then((d) => {
+      if (!live) return;
+      setMessages((t) => mergeMessages(t, d.messages));
+      // An earlier report staff have not handled yet (kept across restarts by the server).
+      if (d.my_report_open !== undefined) setReported(d.my_report_open);
+    })
       .catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [id, active, hint]);
@@ -213,6 +232,8 @@ function Thread({ request, me, staffReadsAll, hint, onBack, onChanged }: {
   };
   const writable = canSend(request, viewer);
   const open = request.status !== 'resolved';
+  // Reports stay possible for 7 days after a conversation ends (the server checks too).
+  const reportable = !reported && canReport(request);
 
   return (
     <View style={styles.thread} ref={container}>
@@ -270,6 +291,16 @@ function Thread({ request, me, staffReadsAll, hint, onBack, onChanged }: {
             </View>
           </View>
         )}
+        {panel === 'end' && (
+          <View style={styles.group}>
+            <Text style={styles.stateText}>{t('chat.endExplain')}</Text>
+            <Field label={t('chat.endReason')} value={reason} onChangeText={setReason} maxLength={LIMITS.reason} />
+            <View style={styles.actions}>
+              <Button label={t('chat.end')} kind="danger" grow onPress={() => act(() => endConversation(id, reason.trim() || null))} />
+              <Button label={t('common.cancel')} kind="secondary" onPress={() => setPanel(null)} />
+            </View>
+          </View>
+        )}
         {panel === 'withdraw' && (
           <View style={styles.actions}>
             <Button label={t('chat.withdrawQuestion')} kind="danger" grow onPress={() => act(() => withdrawRequest(id))} />
@@ -286,18 +317,16 @@ function Thread({ request, me, staffReadsAll, hint, onBack, onChanged }: {
             </Pressable>
           </View>
         )}
-        {!panel && open && (
+        {!panel && (open || reportable) && (
           <View style={styles.actions}>
+            {canEnd(request, viewer) && <Button label={t('chat.end')} kind="secondary" onPress={() => setPanel('end')} />}
             {viewer === 'guide' && request.status === 'with_guide' && (
-              <>
-                <Button label={t('chat.markDone')} kind="secondary" onPress={() => act(() => markDone(id, null))} />
-                <Button label={t('chat.decline')} kind="quiet" onPress={() => setPanel('decline')} />
-              </>
+              <Button label={t('chat.decline')} kind="quiet" onPress={() => setPanel('decline')} />
             )}
             {viewer === 'student' && request.status === 'submitted' && (
               <Button label={t('chat.withdraw')} kind="secondary" onPress={() => setPanel('withdraw')} />
             )}
-            {!reported && request.status !== 'submitted' && <Button label={t('chat.report')} kind="quiet" icon="flag" onPress={() => setPanel('report')} />}
+            {reportable && <Button label={t('chat.report')} kind="quiet" icon="flag" onPress={() => setPanel('report')} />}
           </View>
         )}
       </View>
@@ -339,7 +368,15 @@ function ChatHome({ me }: { me: Me }) {
   if (open) {
     return <Thread request={open} me={me} staffReadsAll={staffReadsAll} hint={hint} onBack={() => setOpenId(null)} onChanged={refresh} />;
   }
-  const { asked, assigned } = splitLists(data.requests, me.id);
+  const pins = data.pinned;
+  const { asked, assigned } = splitLists(data.requests, me.id, pins);
+  const togglePin = (id: string) => {
+    if (!pins) return;
+    setPinned(id, !pins.includes(id))
+      .then((pinned) => { setData((d) => (d ? { ...d, pinned } : d)); setError(null); })
+      .catch((e) => setError(phrase(errorText(e))));
+  };
+  const pinProps = (id: string) => (pins ? { pinned: pins.includes(id), onPin: () => togglePin(id) } : {});
   const guide = Boolean(me.guide?.active) || assigned.length > 0;
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -350,7 +387,7 @@ function ChatHome({ me }: { me: Me }) {
           <Text style={styles.section}>{t('chat.assigned')}</Text>
           <Card style={styles.listCard}>
             {assigned.length === 0 && <Text style={styles.empty}>{t('chat.assignedEmpty')}</Text>}
-            {assigned.map((r) => <RequestRow key={r.id} r={r} viewer="guide" onPress={() => setOpenId(r.id)} />)}
+            {assigned.map((r) => <RequestRow key={r.id} r={r} viewer="guide" onPress={() => setOpenId(r.id)} {...pinProps(r.id)} />)}
           </Card>
         </>
       )}
@@ -359,7 +396,7 @@ function ChatHome({ me }: { me: Me }) {
         <>
           <Text style={styles.section}>{t('chat.yourQuestions')}</Text>
           <Card style={styles.listCard}>
-            {asked.map((r) => <RequestRow key={r.id} r={r} viewer="student" onPress={() => setOpenId(r.id)} />)}
+            {asked.map((r) => <RequestRow key={r.id} r={r} viewer="student" onPress={() => setOpenId(r.id)} {...pinProps(r.id)} />)}
           </Card>
         </>
       )}
@@ -429,14 +466,18 @@ const styles = StyleSheet.create({
   listCard: { paddingVertical: space.xs, paddingHorizontal: 0, gap: 0 },
   empty: { ...type.bodyMuted, paddingHorizontal: space.lg, paddingVertical: space.md },
   row: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md,
+    flexDirection: 'row', alignItems: 'center', paddingRight: space.sm,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
   },
+  rowMain: { flex: 1, gap: 4, paddingHorizontal: space.lg, paddingVertical: space.md },
   rowPressed: { backgroundColor: colors.surfaceMuted },
   rowText: { flex: 1, gap: 4 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   rowTitle: { ...type.body, fontWeight: '500' },
   rowMeta: { ...type.caption },
+  pinButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  pinOn: { backgroundColor: colors.brandSoft },
+  pinPressed: { opacity: 0.6 },
   thread: { flex: 1, backgroundColor: colors.canvas },
   threadHeader: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md,

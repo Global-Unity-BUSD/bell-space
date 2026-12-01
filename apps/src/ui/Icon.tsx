@@ -30,6 +30,8 @@ const ICONS = {
   flag: ['M4 22V4', 'M4 4h13l-2 4 2 4H4'],
   image: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', circle(8.5, 8.5, 1.5), 'M21 15l-5-5L5 21'],
   pin: ['M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z', circle(12, 10, 3)],
+  // A thumbtack: pinning a conversation to the top (pin is the map pin).
+  pushpin: ['M9 3h6', 'M10 3l-.8 6.2L6 12.5h12l-3.2-3.3L14 3', 'M12 12.5V21'],
   user: [circle(12, 8, 4), 'M4 21a8 8 0 0 1 16 0'],
 } as const;
 
