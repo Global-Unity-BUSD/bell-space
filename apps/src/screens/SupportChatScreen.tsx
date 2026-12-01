@@ -149,6 +149,23 @@ function AskForm({ staffReadsAll, onAsked }: { staffReadsAll: boolean; onAsked: 
   );
 }
 
+// Its own memoized component: typing a message re-renders the composer only, not every
+// bubble of a long conversation.
+const MessageList = memo(function MessageList({ messages, meId, t, locale }: {
+  messages: RequestMessage[]; meId: string; t: Translator['t']; locale: string;
+}) {
+  return messages.map((m) => {
+    const mine = m.sender_id === meId;
+    return (
+      <View key={m.id} style={[styles.bubble, mine ? styles.bubbleMine : m.sender_role === 'staff' ? styles.bubbleStaff : styles.bubbleTheirs]}>
+        {!mine && <Text style={styles.bubbleLabel}>{senderLabel(m, t)}</Text>}
+        <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>{m.body}</Text>
+        <Text style={[styles.bubbleTime, mine && styles.bubbleTextMine]}>{time(m.created_at, locale)}</Text>
+      </View>
+    );
+  });
+});
+
 function Thread({ request, me, staffReadsAll, hint, onBack, onChanged }: {
   request: SupportRequest; me: Me; staffReadsAll: boolean; hint: number; onBack: () => void; onChanged: () => void;
 }) {
@@ -226,16 +243,7 @@ function Thread({ request, me, staffReadsAll, hint, onBack, onChanged }: {
           </Text>
           <Text style={[styles.bubbleText, viewer === 'student' && styles.bubbleTextMine]}>{request.question}</Text>
         </View>
-        {messages.map((m) => {
-          const mine = m.sender_id === me.id;
-          return (
-            <View key={m.id} style={[styles.bubble, mine ? styles.bubbleMine : m.sender_role === 'staff' ? styles.bubbleStaff : styles.bubbleTheirs]}>
-              {!mine && <Text style={styles.bubbleLabel}>{senderLabel(m, t)}</Text>}
-              <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>{m.body}</Text>
-              <Text style={[styles.bubbleTime, mine && styles.bubbleTextMine]}>{time(m.created_at, locale)}</Text>
-            </View>
-          );
-        })}
+        <MessageList messages={messages} meId={me.id} t={t} locale={locale} />
         {reported && <Notice text={t('chat.reportThanks')} />}
       </ScrollView>
       <View style={[styles.composer, { paddingBottom: space.sm + inset }]}>

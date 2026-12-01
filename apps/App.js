@@ -18,6 +18,7 @@ import UpdatesScreen from './src/screens/UpdatesScreen';
 import ErrorBoundary from './src/ui/ErrorBoundary';
 import { ScreenPlaceholder } from './src/ui/Placeholder';
 import TabBar from './src/ui/TabBar';
+import { useAppActive } from './src/ui/useAppActive';
 import { colors, space, type } from './src/ui/theme';
 
 // One tab's screen. It mounts the first time the tab opens, showing a
@@ -63,6 +64,8 @@ function Main() {
   const [liveOn, setLiveOn] = useState(false);
   const [liveTest, setLiveTest] = useState(false);
   const live = useLiveTracking(liveOn);
+  // Chat and Updates pause (timers, live connection) while the app is in the background.
+  const foreground = useAppActive();
   const openTab = useCallback((/** @type {import('./src/ui/TabBar').TabId} */ next) => {
     if (next === highlightRef.current) return;
     highlightRef.current = next;
@@ -90,10 +93,10 @@ function Main() {
               </TabPanel>
               {/* Chat and Updates pause while hidden and refresh when shown again. */}
               <TabPanel shown={tab === 'chat'} title={t('tabs.chat')}>
-                <ErrorBoundary name={t('tabs.chat')}><Chat active={tab === 'chat'} /></ErrorBoundary>
+                <ErrorBoundary name={t('tabs.chat')}><Chat active={tab === 'chat' && foreground} /></ErrorBoundary>
               </TabPanel>
               <TabPanel shown={tab === 'updates'} title={t('tabs.updates')}>
-                <ErrorBoundary name={t('tabs.updates')}><UpdatesScreen active={tab === 'updates'} /></ErrorBoundary>
+                <ErrorBoundary name={t('tabs.updates')}><UpdatesScreen active={tab === 'updates' && foreground} /></ErrorBoundary>
               </TabPanel>
               <TabPanel shown={tab === 'qa'} title={t('tabs.qa')}><QAScreen onOpenTab={openTab} /></TabPanel>
               {tab === 'settings' && (
